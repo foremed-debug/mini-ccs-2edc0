@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, CheckCircle2, ClipboardCheck, Download, ExternalLink, Plus, TrendingUp } from 'lucide-react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, BookOpen, CheckCircle2, ClipboardCheck, Download, ExternalLink, PenLine, Plus, ShieldCheck, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { classify, completion, overdueKeys, toCSV, worst, type Level, type ReqStatus } from './limits';
 import type { ModuleConfig } from './registry';
+import { api, canSign, canWrite, UserContext } from '../api';
 
 const STATUSES: ReqStatus[] = ['Not assessed', 'Compliant', 'Partial', 'Gap', 'N/A'];
 const LEVEL_STYLE: Record<Level, string> = {
@@ -13,31 +14,55 @@ const LEVEL_STYLE: Record<Level, string> = {
 
 interface ReqState { status: ReqStatus; evidence: string; owner: string }
 type Rec = Record<string, string>;
+interface Signature { id: string; signer_name: string; meaning: string; signed_at: string; valid: boolean }
+interface ServerRec { id: string; data: Rec; status: 'draft' | 'approved'; created_at: string; created_by_name: string; signatures: Signature[] }
+interface AuditEntry { id: string; at: string; user_name: string; action: string; table_name: string; old_data: any; new_data: any; reason: string | null }
+type Dialog = { kind: 'reason'; index: number } | { kind: 'sign'; rec: ServerRec };
 
-// shortcut: browser localStorage only, per device; move to the server database when the SaaS backend lands.
-function useStored<T>(key: string, initial: () => T): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : initial();
-    } catch {
-      return initial();
-    }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked: keep in memory */ }
-  }, [key, value]);
-  return [value, setValue];
+const BLANK: ReqState = { status: 'Not assessed', evidence: '', owner: '' };
+const fmt = (t: string) => new Date(t).toLocaleString();
+
+function download(text: string, name: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  URL.revokeObjectURL(url);
+}
+
+/** Human-readable summary of what one audit entry changed. */
+function describe(a: AuditEntry) {
+  if (a.table_name === 'signatures') return `Signed "${a.new_data.meaning}" by ${a.new_data.signer_name}`;
+  const o = a.old_data?.data ?? {}, n = a.new_data?.data ?? {};
+  const keys = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter(k => (o[k] ?? '') !== (n[k] ?? ''));
+  const what = a.new_data?.kind === 'requirement' ? `Requirement ${Number(a.new_data.key) + 1}` : `Record ${a.new_data?.data?.date ?? ''}`;
+  if (a.action === 'INSERT') return `${what} created: ${keys.map(k => `${k}=${n[k]}`).join(', ')}`;
+  const status = a.old_data?.status !== a.new_data?.status ? [`status: ${a.old_data?.status} → ${a.new_data?.status}`] : [];
+  return `${what}: ${[...keys.map(k => `${k}: "${o[k] ?? ''}" → "${n[k] ?? ''}"`), ...status].join('; ')}`;
 }
 
 export default function ControlModule({ module: m }: { module: ModuleConfig }) {
-  const [tab, setTab] = useState<'overview' | 'requirements' | 'records' | 'trend' | 'references'>('overview');
-  const [reqs, setReqs] = useStored<ReqState[]>(`ccs:${m.id}:requirements`, () =>
-    m.requirements.map(() => ({ status: 'Not assessed', evidence: '', owner: '' }))
-  );
-  const [records, setRecords] = useStored<Rec[]>(`ccs:${m.id}:records`, () => m.sample);
+  const user = useContext(UserContext);
+  const [tab, setTab] = useState<'overview' | 'requirements' | 'records' | 'trend' | 'audit' | 'references'>('overview');
+  const [saved, setSaved] = useState<Record<string, { data: ReqState; version: number }>>({});
+  const [edits, setEdits] = useState<Record<number, ReqState>>({});
+  const [serverRecords, setServerRecords] = useState<ServerRec[]>([]);
+  const [error, setError] = useState('');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [chain, setChain] = useState<{ ok: boolean; entries: number; firstBadEntry: string | null } | null>(null);
   const [draft, setDraft] = useState<Rec>({});
   const [metricKey, setMetricKey] = useState(m.metrics[0].key);
+
+  const load = () => api('GET', `/modules/${m.id}`).then(r => {
+    setSaved(Object.fromEntries(r.requirements.map((x: any) => [x.key, { data: x.data, version: x.version }])));
+    setServerRecords(r.records);
+  }, e => setError(e.message));
+  useEffect(() => { load(); }, [m.id]);
+  useEffect(() => {
+    if (tab === 'audit') api('GET', `/modules/${m.id}/audit`).then(setAudit, e => setError(e.message));
+  }, [tab, m.id]);
+
+  const reqs: ReqState[] = m.requirements.map((_, i) => edits[i] ?? saved[i]?.data ?? BLANK);
+  const records = useMemo(() => serverRecords.map(r => r.data), [serverRecords]);
 
   const pct = completion(reqs.map(r => r.status));
   const levels = records.map(r => worst(r, m.metrics));
@@ -46,7 +71,8 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
   const overdue = m.due ? overdueKeys(records, m.due.key, m.due.days) : [];
   const gaps = reqs.filter(r => r.status === 'Gap').length;
 
-  const sorted = useMemo(() => [...records].sort((a, b) => b.date.localeCompare(a.date)), [records]);
+  const sortedRecs = useMemo(() => [...serverRecords].sort((a, b) => b.data.date.localeCompare(a.data.date)), [serverRecords]);
+  const sorted = sortedRecs.map(r => r.data);
   const metric = m.metrics.find(x => x.key === metricKey) ?? m.metrics[0];
   const series = useMemo(
     () => [...records].filter(r => r[metric.key] !== '' && r[metric.key] !== undefined)
@@ -55,24 +81,46 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
     [records, metric.key]
   );
 
-  const updateReq = (i: number, patch: Partial<ReqState>) =>
-    setReqs(reqs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const updateReq = (i: number, patch: Partial<ReqState>) => setEdits({ ...edits, [i]: { ...reqs[i], ...patch } });
 
-  const addRecord = (e: React.FormEvent) => {
+  /** First save needs no reason; changing saved data asks for one (Part 11 §11.10(e)). */
+  const saveReq = async (i: number, reason?: string) => {
+    const prev = saved[i];
+    if (prev && reason === undefined) return setDialog({ kind: 'reason', index: i });
+    try {
+      const row = await api('PUT', `/modules/${m.id}/requirements/${i}`, { data: reqs[i], version: prev?.version, reason });
+      setSaved({ ...saved, [i]: { data: row.data, version: row.version } });
+      const { [i]: _, ...rest } = edits;
+      setEdits(rest);
+      setDialog(null);
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const addRecord = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.date) return;
-    const rec = { ...draft, ...(m.compute?.(draft) ?? {}) };
-    setRecords([...records, rec]);
-    setDraft({});
+    try {
+      const rec = await api('POST', `/modules/${m.id}/records`, { data: draft });
+      setServerRecords([...serverRecords, rec]);
+      setDraft({});
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const exportAudit = () => {
+    const rows = (audit ?? []).map(a => ({ at: a.at, user: a.user_name, action: a.action, change: describe(a), reason: a.reason ?? '' }));
+    download(toCSV(rows, ['at', 'user', 'action', 'change', 'reason'].map(k => ({ key: k, label: k }))), `${m.id}-audit-trail.csv`);
   };
 
   const exportCSV = () => {
     const cols = [...m.fields, { key: '_level', label: 'Level' }];
     const rows = sorted.map(r => ({ ...r, _level: worst(r, m.metrics) }));
-    const url = URL.createObjectURL(new Blob([toCSV(rows, cols)], { type: 'text/csv' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: `${m.id}-records.csv` });
-    a.click();
-    URL.revokeObjectURL(url);
+    download(toCSV(rows, cols), `${m.id}-records.csv`);
   };
 
   const tabs = [
@@ -80,6 +128,7 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
     ['requirements', 'Requirements'],
     ['records', m.recordLabel],
     ['trend', 'Trend'],
+    ['audit', 'Audit trail'],
     ['references', 'References'],
   ] as const;
 
@@ -113,6 +162,7 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
         </div>
 
         <div className="p-6">
+          {error && <p role="alert" className="mb-4 bg-red-50 border border-red-200 rounded p-3 text-sm text-red-800">{error}</p>}
           {tab === 'overview' && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -150,7 +200,7 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-gray-500 border-b">
-                  <th className="py-2 w-36">Reference</th><th>Requirement</th><th className="w-36">Status</th><th className="w-56">Evidence (SOP, report, record)</th><th className="w-36">Owner</th>
+                  <th className="py-2 w-36">Reference</th><th>Requirement</th><th className="w-36">Status</th><th className="w-56">Evidence (SOP, report, record)</th><th className="w-36">Owner</th><th className="w-20" />
                 </tr>
               </thead>
               <tbody>
@@ -159,12 +209,13 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
                     <td className="py-2 font-medium text-blue-700">{q.ref}</td>
                     <td className="py-2 pr-4">{q.text}</td>
                     <td className="py-2">
-                      <select aria-label={`Status for ${q.ref}`} value={reqs[i]?.status ?? 'Not assessed'} onChange={e => updateReq(i, { status: e.target.value as ReqStatus })} className="border rounded px-2 py-1 w-full">
+                      <select aria-label={`Status for ${q.ref}`} value={reqs[i]?.status ?? 'Not assessed'} disabled={!canWrite(user)} onChange={e => updateReq(i, { status: e.target.value as ReqStatus })} className="border rounded px-2 py-1 w-full">
                         {STATUSES.map(s => <option key={s}>{s}</option>)}
                       </select>
                     </td>
-                    <td className="py-2 pr-2"><input aria-label={`Evidence for ${q.ref}`} value={reqs[i]?.evidence ?? ''} onChange={e => updateReq(i, { evidence: e.target.value })} className="border rounded px-2 py-1 w-full" /></td>
-                    <td className="py-2"><input aria-label={`Owner for ${q.ref}`} value={reqs[i]?.owner ?? ''} onChange={e => updateReq(i, { owner: e.target.value })} className="border rounded px-2 py-1 w-full" /></td>
+                    <td className="py-2 pr-2"><input aria-label={`Evidence for ${q.ref}`} value={reqs[i]?.evidence ?? ''} disabled={!canWrite(user)} onChange={e => updateReq(i, { evidence: e.target.value })} className="border rounded px-2 py-1 w-full" /></td>
+                    <td className="py-2"><input aria-label={`Owner for ${q.ref}`} value={reqs[i]?.owner ?? ''} disabled={!canWrite(user)} onChange={e => updateReq(i, { owner: e.target.value })} className="border rounded px-2 py-1 w-full" /></td>
+                    <td className="py-2 pl-2">{edits[i] && <button onClick={() => saveReq(i)} className="bg-blue-600 text-white px-3 py-1 rounded text-xs hover:bg-blue-700">Save</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -173,7 +224,7 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
 
           {tab === 'records' && (
             <div className="space-y-6">
-              <form onSubmit={addRecord} className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-gray-50 p-4 rounded-lg">
+              {canWrite(user) && <form onSubmit={addRecord} className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-gray-50 p-4 rounded-lg">
                 {m.fields.filter(f => !(m.compute && f.key === 'rpn')).map(f => (
                   <label key={f.key} className="text-xs text-gray-600">
                     {f.label}
@@ -191,21 +242,32 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
                   <button type="submit" className="flex items-center gap-1 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm"><Plus className="w-4 h-4" /> Add record</button>
                   <button type="button" onClick={exportCSV} className="flex items-center gap-1 border px-4 py-2 rounded hover:bg-gray-100 text-sm"><Download className="w-4 h-4" /> CSV</button>
                 </div>
-              </form>
+              </form>}
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead><tr className="text-left text-gray-500 border-b">{m.fields.map(f => <th key={f.key} className="py-2 pr-3">{f.label}</th>)}<th>Level</th></tr></thead>
+                  <thead><tr className="text-left text-gray-500 border-b">{m.fields.map(f => <th key={f.key} className="py-2 pr-3">{f.label}</th>)}<th className="pr-3">Level</th><th>Signatures</th></tr></thead>
                   <tbody>
-                    {sorted.map((r, i) => {
+                    {sortedRecs.map(({ data: r, ...rec }) => {
                       const lvl = worst(r, m.metrics);
                       return (
-                        <tr key={i} className="border-b">
+                        <tr key={rec.id} className="border-b align-top">
                           {m.fields.map(f => {
                             const mt = m.metrics.find(x => x.key === f.key);
                             const cl = mt ? classify(r[f.key], mt) : 'OK';
                             return <td key={f.key} className={`py-2 pr-3 ${cl === 'Action' ? 'text-red-700 font-semibold' : cl === 'Alert' ? 'text-amber-700 font-semibold' : ''}`}>{r[f.key] || '—'}</td>;
                           })}
-                          <td><span className={`px-2 py-0.5 rounded text-xs font-medium ${LEVEL_STYLE[lvl]}`}>{lvl}</span></td>
+                          <td className="py-2 pr-3"><span className={`px-2 py-0.5 rounded text-xs font-medium ${LEVEL_STYLE[lvl]}`}>{lvl}</span></td>
+                          <td className="py-2 text-xs">
+                            {rec.signatures.map(sg => (
+                              <p key={sg.id} className={sg.valid ? 'text-green-800' : 'text-red-700 font-semibold'}>
+                                {sg.meaning} by {sg.signer_name}, {fmt(sg.signed_at)}{!sg.valid && ' (record changed after signing)'}
+                              </p>
+                            ))}
+                            {rec.status !== 'approved' && canSign(user) && (
+                              <button onClick={() => setDialog({ kind: 'sign', rec: { ...rec, data: r } })} className="mt-1 flex items-center gap-1 border border-blue-600 text-blue-700 px-2 py-0.5 rounded hover:bg-blue-50"><PenLine className="w-3 h-3" /> Sign</button>
+                            )}
+                            <p className="text-gray-400">Entered by {rec.created_by_name}</p>
+                          </td>
                         </tr>
                       );
                     })}
@@ -242,6 +304,33 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
             </div>
           )}
 
+          {tab === 'audit' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button onClick={() => api('GET', '/audit/verify').then(setChain, e => setError(e.message))} className="flex items-center gap-1 border px-4 py-2 rounded hover:bg-gray-100 text-sm"><ShieldCheck className="w-4 h-4" /> Verify integrity</button>
+                <button onClick={exportAudit} className="flex items-center gap-1 border px-4 py-2 rounded hover:bg-gray-100 text-sm"><Download className="w-4 h-4" /> CSV</button>
+                {chain && (
+                  <span className={`text-sm ${chain.ok ? 'text-green-700' : 'text-red-700 font-semibold'}`}>
+                    {chain.ok ? `Hash chain intact (${chain.entries} entries).` : `Hash chain broken at entry ${chain.firstBadEntry}. Report this to QA.`}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500">Every change is recorded by the database with user, time, old and new values and the reason. Entries cannot be edited or deleted.</p>
+              {audit === null ? <p className="text-sm text-gray-500">Loading…</p> : audit.length === 0 ? <p className="text-sm text-gray-500">No changes recorded yet.</p> : (
+                <table className="w-full text-sm">
+                  <thead><tr className="text-left text-gray-500 border-b"><th className="py-2 w-44">When</th><th className="w-40">Who</th><th>What changed</th><th className="w-56">Reason</th></tr></thead>
+                  <tbody>
+                    {audit.map(a => (
+                      <tr key={a.id} className="border-b align-top">
+                        <td className="py-2">{fmt(a.at)}</td><td className="py-2">{a.user_name}</td><td className="py-2 pr-3">{describe(a)}</td><td className="py-2">{a.reason ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
           {tab === 'references' && (
             <ul className="space-y-3">
               {m.references.map(r => (
@@ -261,6 +350,69 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
           )}
         </div>
       </div>
+      {dialog?.kind === 'reason' && (
+        <PromptDialog
+          title={`Change requirement ${m.requirements[dialog.index].ref}`}
+          text="This item is already saved. Give the reason for the change; it is kept in the audit trail."
+          onCancel={() => setDialog(null)}
+          onSubmit={async ({ reason }) => saveReq(dialog.index, reason)}
+        />
+      )}
+      {dialog?.kind === 'sign' && (
+        <PromptDialog
+          title={`Sign ${m.recordLabel.toLowerCase()} entry of ${dialog.rec.data.date}`}
+          text={`Signing as ${user?.full_name}. Your electronic signature is the legally binding equivalent of your handwritten signature.`}
+          sign
+          onCancel={() => setDialog(null)}
+          onSubmit={async ({ meaning, password }) => {
+            await api('POST', `/records/${dialog.rec.id}/sign`, { meaning, password });
+            setDialog(null);
+            await load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Asks for a reason, or for the meaning and password of an electronic signature. */
+function PromptDialog({ title, text, sign, onSubmit, onCancel }: {
+  title: string; text: string; sign?: boolean;
+  onSubmit: (v: { reason: string; meaning: string; password: string }) => Promise<unknown>; onCancel: () => void;
+}) {
+  const [v, setV] = useState({ reason: '', meaning: 'Approved', password: '' });
+  const [err, setErr] = useState('');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { await onSubmit(v); } catch (x) { setErr((x as Error).message); }
+  };
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-label={title}>
+      <form onSubmit={submit} className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md space-y-4">
+        <h3 className="text-lg font-semibold">{title}</h3>
+        <p className="text-sm text-gray-600">{text}</p>
+        {sign ? (
+          <>
+            <label className="block text-sm">Meaning of signature
+              <select value={v.meaning} onChange={e => setV({ ...v, meaning: e.target.value })} className="mt-1 border rounded px-2 py-1 w-full">
+                {['Approved', 'Reviewed', 'Verified'].map(x => <option key={x}>{x}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Password
+              <input type="password" autoComplete="current-password" required autoFocus value={v.password} onChange={e => setV({ ...v, password: e.target.value })} className="mt-1 border rounded px-2 py-1 w-full" />
+            </label>
+          </>
+        ) : (
+          <label className="block text-sm">Reason for change
+            <input required autoFocus value={v.reason} onChange={e => setV({ ...v, reason: e.target.value })} className="mt-1 border rounded px-2 py-1 w-full" />
+          </label>
+        )}
+        {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="border px-4 py-2 rounded text-sm hover:bg-gray-100">Cancel</button>
+          <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">{sign ? 'Sign' : 'Save'}</button>
+        </div>
+      </form>
     </div>
   );
 }

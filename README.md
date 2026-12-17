@@ -4,10 +4,15 @@ Contamination Control Strategy (CCS) auditing and e-documenting dashboard (React
 
 ```bash
 npm install
-npm run dev     # local app
-npm test        # unit tests
+CCS_PASSWORD='at least 12 chars' npm run user:add -- "My Site" me@example.com "My Name" admin
+npm run dev     # local app + API, sign in with the user above
+npm test        # unit and API tests
 npm run build   # production build in dist/
 ```
+
+Locally the API stores data in an embedded Postgres (PGlite) under `.data/`. Set `DATABASE_URL` to use a real Postgres such as Neon; the schema is applied on start. On Vercel, `api/index.ts` serves `/api/*` and needs `DATABASE_URL`.
+
+Roles: `viewer` (read), `editor` (enter data), `approver` and `admin` (also sign records).
 
 ## Units
 
@@ -34,8 +39,14 @@ npm run build   # production build in dist/
 | | Facility & Utility Design, Cleaning, Sanitization | New module | Annex 1 §4.5–4.16, §4.32–4.36 |
 | Foundation Elements | Quality culture, QRM, scientific knowledge | Built in REV16 | ICH Q9, Q10 |
 
-Each new module (`src/modules/registry.ts`) has five tabs: overview, a requirements checklist (status, evidence, owner), a records log with alert/action flagging and CSV export, a trend chart against limits, and its references. Data is kept in the browser's localStorage for now.
+Each new module (`src/modules/registry.ts`) has six tabs: overview, a requirements checklist (status, evidence, owner), a records log with alert/action flagging, e-signatures and CSV export, a trend chart against limits, the audit trail, and its references. Data is saved on the server, separated per tenant by Postgres row-level security.
 
-**Before GMP use:** the alert and action limits are defaults. Some come from the cited text (for example Annex 1 Table 6 glove prints, the 10 Pa cascade); the rest are placeholders. Replace them with your site's validated limits. This prototype has no audit trail or e-signatures yet, so it is not Part 11 / Annex 11 compliant.
+## Part 11 / Annex 11 controls
+
+- **Audit trail:** database triggers write every insert, change and signature to `audit_log` with user, server time, old and new values and the reason. Changing saved data requires a reason. The table rejects updates and deletes, and each entry holds a SHA-256 hash of the previous one; "Verify integrity" recomputes the chain.
+- **E-signatures:** approvers sign records with their password each time, choosing the meaning (Approved, Reviewed, Verified). Name, time and meaning are shown with the record. The signature stores a hash of the record, so a later change shows as "record changed after signing". Nobody can sign a record they entered. Approved records are locked.
+- **Access:** passwords hashed with scrypt, 5 failed attempts (sign-in or signing) lock the account for 15 minutes, sessions end after 30 minutes idle.
+
+**Before GMP use:** the alert and action limits are defaults. Some come from the cited text (for example Annex 1 Table 6 glove prints, the 10 Pa cascade); the rest are placeholders. Replace them with your site's validated limits. Still missing before a Part 11 / Annex 11 claim: MFA, a user admin screen (users are added with `npm run user:add`, which is not audit-trailed), password expiry, anchoring the audit hash outside the database, and your own computer system validation. The built-in REV16 pages (EM, HVAC, Validation, Foundation) still use demo data and are not saved yet.
 
 `legacy/` holds the partial Vue 3 port, kept for reference.
