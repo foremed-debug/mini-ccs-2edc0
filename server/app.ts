@@ -11,6 +11,7 @@ const WRITE = ['editor', 'approver', 'admin'];
 const SIGN = ['approver', 'admin'];
 const ROLES = ['viewer', 'editor', 'approver', 'admin'];
 const MIN_PASSWORD = 12;
+export const COLLECTIONS = ['hvac-readings', 'equipment', 'change-controls', 'capas'];
 const RECORD_HASH = `encode(sha256(convert_to(concat_ws('|', r.id, r.data::text, r.version), 'UTF8')), 'hex')`;
 
 type Env = { Variables: { user: User } };
@@ -260,9 +261,65 @@ export function createApp(db: Db) {
     });
   });
 
+  // Saved lists behind the original REV16 pages. Items are free-form objects; nothing is deleted, only retired.
+  const collection = (c: Context) => (COLLECTIONS.includes(c.req.param('name')!) ? c.req.param('name')! : null);
+  const item = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) && JSON.stringify(v).length <= 64_000 ? v : null);
+  const ITEM_COLS = 'id, data, version, status';
+
+  app.get('/collections/:name', async c => {
+    const name = collection(c);
+    if (!name) return c.json({ error: 'Unknown list' }, 404);
+    return c.json(await asUser(db, actor(c.get('user')), null, q => q(
+      `SELECT ${ITEM_COLS} FROM records WHERE module_id = $1 AND kind = 'record' AND status <> 'retired' ORDER BY created_at`, [name]
+    )));
+  });
+
+  app.post('/collections/:name', async c => {
+    const u = c.get('user');
+    const name = collection(c);
+    if (!name) return c.json({ error: 'Unknown list' }, 404);
+    if (!WRITE.includes(u.role)) return c.json({ error: 'Your role cannot change data' }, 403);
+    const b = await body(c);
+    const items = Array.isArray(b.items) ? b.items.map(item) : [item(b.data)];
+    if (!items.length || items.length > 500 || items.some(x => !x)) return c.json({ error: 'Send 1 to 500 items, each an object under 64 KB' }, 400);
+    const rows = await asUser(db, actor(u), str(b.reason, 500) || null, async q => {
+      const out = [];
+      for (const d of items) out.push(...await q(
+        `INSERT INTO records (tenant_id, module_id, kind, data, created_by, updated_by) VALUES ($1, $2, 'record', $3, $4, $4) RETURNING ${ITEM_COLS}`,
+        [u.tenant_id, name, d, u.id]
+      ));
+      return out;
+    });
+    return c.json(rows, 201);
+  });
+
+  app.put('/collections/:name/:id', async c => {
+    const u = c.get('user');
+    const name = collection(c);
+    if (!name) return c.json({ error: 'Unknown list' }, 404);
+    if (!WRITE.includes(u.role)) return c.json({ error: 'Your role cannot change data' }, 403);
+    const b = await body(c);
+    const reason = str(b.reason, 500);
+    const retire = b.retire === true;
+    const data = retire ? null : item(b.data);
+    if (!reason) return c.json({ error: 'A reason is required to change saved data' }, 400);
+    if (!retire && !data) return c.json({ error: 'Item must be an object under 64 KB' }, 400);
+    return asUser(db, actor(u), reason, async q => {
+      const [cur] = await q(`SELECT version, status FROM records WHERE id = $1 AND module_id = $2 FOR UPDATE`, [c.req.param('id'), name]);
+      if (!cur || cur.status === 'retired') return c.json({ error: 'Item not found' }, 404);
+      if (cur.status === 'approved') return c.json({ error: 'Approved items are locked' }, 409);
+      if (cur.version !== b.version) return c.json({ error: 'Someone else changed this item. Reload and try again.' }, 409);
+      const [row] = await q(
+        `UPDATE records SET ${retire ? "status = 'retired'" : 'data = $3'}, version = version + 1, updated_by = $2, updated_at = now() WHERE id = $1 RETURNING ${ITEM_COLS}`,
+        retire ? [c.req.param('id'), u.id] : [c.req.param('id'), u.id, data]
+      );
+      return c.json(row);
+    });
+  });
+
   app.get('/modules/:id/audit', async c => {
     const id = c.req.param('id');
-    if (!moduleOr404(id)) return c.json({ error: 'Unknown module' }, 404);
+    if (!moduleOr404(id) && !COLLECTIONS.includes(id)) return c.json({ error: 'Unknown module' }, 404);
     const rows = await asUser(db, actor(c.get('user')), null, q => q(
       `SELECT id, at, user_name, action, table_name, row_id, old_data, new_data, reason, hash FROM audit_log WHERE module_id = $1 ORDER BY id DESC LIMIT 1000`, [id]
     ));

@@ -5,7 +5,7 @@ Contamination Control Strategy (CCS) auditing and e-documenting dashboard (React
 ```bash
 npm install
 CCS_PASSWORD='at least 12 chars' npm run user:add -- "My Site" me@example.com "My Name" admin
-npm run dev     # local app + API, sign in with the user above
+npm run dev     # local app + API; sign in with the user above and set up two-factor
 npm test        # unit and API tests
 npm run build   # production build in dist/
 ```
@@ -45,8 +45,10 @@ Each new module (`src/modules/registry.ts`) has six tabs: overview, a requiremen
 
 - **Audit trail:** database triggers write every insert, change and signature to `audit_log` with user, server time, old and new values and the reason. Changing saved data requires a reason. The table rejects updates and deletes, and each entry holds a SHA-256 hash of the previous one; "Verify integrity" recomputes the chain.
 - **E-signatures:** approvers sign records with their password each time, choosing the meaning (Approved, Reviewed, Verified). Name, time and meaning are shown with the record. The signature stores a hash of the record, so a later change shows as "record changed after signing". Nobody can sign a record they entered. Approved records are locked.
-- **Access:** passwords hashed with scrypt, 5 failed attempts (sign-in or signing) lock the account for 15 minutes, sessions end after 30 minutes idle.
+- **Access:** two-factor sign-in with an authenticator app (TOTP) for every user; passwords hashed with scrypt; 5 failed attempts (sign-in, code or signing) lock the account for 15 minutes; sessions end after 30 minutes idle; passwords expire after 90 days and temporary passwords must be changed at first sign-in.
+- **User management:** admins add users, change roles, deactivate, unlock, and reset passwords or two-factor from the Users screen. Each change needs a reason and is in the audit trail (secrets are never logged).
+- **Original pages:** HVAC readings (manual entry and CSV import), equipment qualification, change control and CAPA are saved on the server; edits and removals ask for a reason, nothing is deleted (removed items are retired), and each page has an audit trail button. Trending and SPC use the saved HVAC readings.
 
-**Before GMP use:** the alert and action limits are defaults. Some come from the cited text (for example Annex 1 Table 6 glove prints, the 10 Pa cascade); the rest are placeholders. Replace them with your site's validated limits. Still missing before a Part 11 / Annex 11 claim: MFA, a user admin screen (users are added with `npm run user:add`, which is not audit-trailed), password expiry, anchoring the audit hash outside the database, and your own computer system validation. The built-in REV16 pages (EM, HVAC, Validation, Foundation) still use demo data and are not saved yet.
+**Before GMP use:** the alert and action limits are defaults. Some come from the cited text (for example Annex 1 Table 6 glove prints, the 10 Pa cascade); the rest are placeholders. Replace them with your site's validated limits. Still missing before a Part 11 / Annex 11 claim: anchoring the audit hash outside the database, encrypting authenticator secrets at rest, and your own computer system validation. Environmental Monitoring and Foundation Elements still show demo data (marked on the page) because REV16 has no data entry for them.
 
 `legacy/` holds the partial Vue 3 port, kept for reference.

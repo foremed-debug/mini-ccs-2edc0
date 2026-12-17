@@ -173,3 +173,21 @@ describe('audit trail', () => {
     expect(after.ok).toBe(false);
   });
 });
+
+describe('saved lists for the original pages', () => {
+  it('adds, changes with a reason, retires, and keeps every step in the audit trail', async () => {
+    const { call } = await login('qa@acme.test');
+    const added = await call('POST', '/collections/capas', { items: [{ id: 'CAPA-1', title: 'Gowning' }, { id: 'CAPA-2', title: 'Airlock' }] });
+    expect(added.status).toBe(201);
+    const [a] = added.json;
+    expect((await call('PUT', `/collections/capas/${a.id}`, { data: { ...a.data, status: 'Closed' }, version: 1 })).status).toBe(400);
+    const changed = await call('PUT', `/collections/capas/${a.id}`, { data: { ...a.data, status: 'Closed' }, version: 1, reason: 'Effectiveness check passed' });
+    expect(changed.json).toMatchObject({ version: 2, data: { status: 'Closed' } });
+    expect((await call('PUT', `/collections/capas/${a.id}`, { retire: true, version: 2, reason: 'Duplicate' })).status).toBe(200);
+    expect((await call('GET', '/collections/capas')).json.map((x: any) => x.data.id)).toEqual(['CAPA-2']);
+    expect((await call('GET', '/collections/unknown')).status).toBe(404);
+    expect((await call('POST', '/collections/capas', { data: [1, 2] })).status).toBe(400);
+    const other = await login('x@other.test');
+    expect((await other.call('GET', '/collections/capas')).json).toEqual([]);
+  });
+});

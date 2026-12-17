@@ -115,6 +115,43 @@ function MfaSetup({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** Answers askReason() and shows errors raised with report(). */
+function GlobalPrompts() {
+  const [ask, setAsk] = useState<{ title: string; resolve: (r: string | null) => void } | null>(null);
+  const [reason, setReason] = useState('');
+  const [toast, setToast] = useState('');
+  useEffect(() => {
+    const onAsk = (e: Event) => { setReason(''); setAsk((e as CustomEvent).detail); };
+    const onError = (e: Event) => setToast((e as CustomEvent).detail);
+    window.addEventListener('ccs:ask-reason', onAsk);
+    window.addEventListener('ccs:error', onError);
+    return () => { window.removeEventListener('ccs:ask-reason', onAsk); window.removeEventListener('ccs:error', onError); };
+  }, []);
+  const close = (r: string | null) => { ask?.resolve(r); setAsk(null); };
+  return (
+    <>
+      {toast && (
+        <div role="alert" className="fixed bottom-4 left-4 z-50 bg-red-700 text-white rounded shadow-lg px-4 py-3 text-sm flex gap-3">
+          {toast}<button onClick={() => setToast('')} aria-label="Dismiss">✕</button>
+        </div>
+      )}
+      {ask && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-label={ask.title}>
+          <form onSubmit={e => { e.preventDefault(); close(reason.trim()); }} className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-semibold">{ask.title}</h3>
+            <p className="text-sm text-gray-600">This is saved data. The reason is kept in the audit trail.</p>
+            <input required autoFocus value={reason} onChange={e => setReason(e.target.value)} aria-label="Reason" className={input} />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => close(null)} className="border px-4 py-2 rounded text-sm hover:bg-gray-100">Cancel</button>
+              <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">Save</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [view, setView] = useState<'app' | 'users' | 'password'>('app');
@@ -144,6 +181,7 @@ export default function App() {
         <button onClick={() => api('POST', '/auth/logout').finally(() => setUser(null))} className={bar}><LogOut className="w-4 h-4" /> Sign out</button>
       </div>
       {view === 'users' ? <UsersAdmin /> : <CCSeCTDDashboard />}
+      <GlobalPrompts />
     </UserContext.Provider>
   );
 }

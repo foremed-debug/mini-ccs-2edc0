@@ -63,3 +63,10 @@ export function toCSV(rows: Record<string, unknown>[], cols: { key: string; labe
   };
   return [cols.map(c => cell(c.label)).join(','), ...rows.map(r => cols.map(c => cell(r[c.key])).join(','))].join('\n');
 }
+
+/** Saves text as a CSV file in the browser. */
+export function download(text: string, name: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  URL.revokeObjectURL(url);
+}

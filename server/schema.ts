@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS records (
   updated_by uuid NOT NULL REFERENCES users(id),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE records DROP CONSTRAINT IF EXISTS records_status_check;
+ALTER TABLE records ADD CONSTRAINT records_status_check CHECK (status IN ('draft', 'approved', 'retired'));
 CREATE UNIQUE INDEX IF NOT EXISTS records_requirement_key ON records (tenant_id, module_id, key) WHERE kind = 'requirement';
 CREATE INDEX IF NOT EXISTS records_module ON records (tenant_id, module_id);
 

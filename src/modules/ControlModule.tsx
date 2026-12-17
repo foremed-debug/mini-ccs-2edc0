@@ -1,9 +1,10 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, CheckCircle2, ClipboardCheck, Download, ExternalLink, PenLine, Plus, ShieldCheck, TrendingUp } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, ClipboardCheck, Download, ExternalLink, PenLine, Plus, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { classify, completion, overdueKeys, toCSV, worst, type Level, type ReqStatus } from './limits';
+import { classify, completion, download, overdueKeys, toCSV, worst, type Level, type ReqStatus } from './limits';
 import type { ModuleConfig } from './registry';
 import { api, canSign, canWrite, UserContext } from '../api';
+import AuditTrail from '../AuditTrail';
 
 const STATUSES: ReqStatus[] = ['Not assessed', 'Compliant', 'Partial', 'Gap', 'N/A'];
 const LEVEL_STYLE: Record<Level, string> = {
@@ -16,28 +17,11 @@ interface ReqState { status: ReqStatus; evidence: string; owner: string }
 type Rec = Record<string, string>;
 interface Signature { id: string; signer_name: string; meaning: string; signed_at: string; valid: boolean }
 interface ServerRec { id: string; data: Rec; status: 'draft' | 'approved'; created_at: string; created_by_name: string; signatures: Signature[] }
-interface AuditEntry { id: string; at: string; user_name: string; action: string; table_name: string; old_data: any; new_data: any; reason: string | null }
 type Dialog = { kind: 'reason'; index: number } | { kind: 'sign'; rec: ServerRec };
 
 const BLANK: ReqState = { status: 'Not assessed', evidence: '', owner: '' };
 const fmt = (t: string) => new Date(t).toLocaleString();
 
-function download(text: string, name: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-  Object.assign(document.createElement('a'), { href: url, download: name }).click();
-  URL.revokeObjectURL(url);
-}
-
-/** Human-readable summary of what one audit entry changed. */
-function describe(a: AuditEntry) {
-  if (a.table_name === 'signatures') return `Signed "${a.new_data.meaning}" by ${a.new_data.signer_name}`;
-  const o = a.old_data?.data ?? {}, n = a.new_data?.data ?? {};
-  const keys = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter(k => (o[k] ?? '') !== (n[k] ?? ''));
-  const what = a.new_data?.kind === 'requirement' ? `Requirement ${Number(a.new_data.key) + 1}` : `Record ${a.new_data?.data?.date ?? ''}`;
-  if (a.action === 'INSERT') return `${what} created: ${keys.map(k => `${k}=${n[k]}`).join(', ')}`;
-  const status = a.old_data?.status !== a.new_data?.status ? [`status: ${a.old_data?.status} → ${a.new_data?.status}`] : [];
-  return `${what}: ${[...keys.map(k => `${k}: "${o[k] ?? ''}" → "${n[k] ?? ''}"`), ...status].join('; ')}`;
-}
 
 export default function ControlModule({ module: m }: { module: ModuleConfig }) {
   const user = useContext(UserContext);
@@ -47,8 +31,6 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
   const [serverRecords, setServerRecords] = useState<ServerRec[]>([]);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
-  const [chain, setChain] = useState<{ ok: boolean; entries: number; firstBadEntry: string | null } | null>(null);
   const [draft, setDraft] = useState<Rec>({});
   const [metricKey, setMetricKey] = useState(m.metrics[0].key);
 
@@ -57,9 +39,6 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
     setServerRecords(r.records);
   }, e => setError(e.message));
   useEffect(() => { load(); }, [m.id]);
-  useEffect(() => {
-    if (tab === 'audit') api('GET', `/modules/${m.id}/audit`).then(setAudit, e => setError(e.message));
-  }, [tab, m.id]);
 
   const reqs: ReqState[] = m.requirements.map((_, i) => edits[i] ?? saved[i]?.data ?? BLANK);
   const records = useMemo(() => serverRecords.map(r => r.data), [serverRecords]);
@@ -112,10 +91,6 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
     }
   };
 
-  const exportAudit = () => {
-    const rows = (audit ?? []).map(a => ({ at: a.at, user: a.user_name, action: a.action, change: describe(a), reason: a.reason ?? '' }));
-    download(toCSV(rows, ['at', 'user', 'action', 'change', 'reason'].map(k => ({ key: k, label: k }))), `${m.id}-audit-trail.csv`);
-  };
 
   const exportCSV = () => {
     const cols = [...m.fields, { key: '_level', label: 'Level' }];
@@ -304,32 +279,7 @@ export default function ControlModule({ module: m }: { module: ModuleConfig }) {
             </div>
           )}
 
-          {tab === 'audit' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <button onClick={() => api('GET', '/audit/verify').then(setChain, e => setError(e.message))} className="flex items-center gap-1 border px-4 py-2 rounded hover:bg-gray-100 text-sm"><ShieldCheck className="w-4 h-4" /> Verify integrity</button>
-                <button onClick={exportAudit} className="flex items-center gap-1 border px-4 py-2 rounded hover:bg-gray-100 text-sm"><Download className="w-4 h-4" /> CSV</button>
-                {chain && (
-                  <span className={`text-sm ${chain.ok ? 'text-green-700' : 'text-red-700 font-semibold'}`}>
-                    {chain.ok ? `Hash chain intact (${chain.entries} entries).` : `Hash chain broken at entry ${chain.firstBadEntry}. Report this to QA.`}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-gray-500">Every change is recorded by the database with user, time, old and new values and the reason. Entries cannot be edited or deleted.</p>
-              {audit === null ? <p className="text-sm text-gray-500">Loading…</p> : audit.length === 0 ? <p className="text-sm text-gray-500">No changes recorded yet.</p> : (
-                <table className="w-full text-sm">
-                  <thead><tr className="text-left text-gray-500 border-b"><th className="py-2 w-44">When</th><th className="w-40">Who</th><th>What changed</th><th className="w-56">Reason</th></tr></thead>
-                  <tbody>
-                    {audit.map(a => (
-                      <tr key={a.id} className="border-b align-top">
-                        <td className="py-2">{fmt(a.at)}</td><td className="py-2">{a.user_name}</td><td className="py-2 pr-3">{describe(a)}</td><td className="py-2">{a.reason ?? '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
+          {tab === 'audit' && <AuditTrail moduleId={m.id} />}
 
           {tab === 'references' && (
             <ul className="space-y-3">
