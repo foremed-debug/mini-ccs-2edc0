@@ -1,4 +1,8 @@
 // Demo users for trying the app locally: npm run demo:seed. Never run against a real (GMP) database.
+// Running it again resets the four demo users: password, lockout and two-factor, so each one
+// signs in fresh and scans a new QR code. Stop the app (npm run dev) before running it.
+import { resolve } from 'node:path';
+import { hashPassword } from './auth';
 import { openDb } from './db';
 import { addUser } from './users';
 
@@ -10,14 +14,28 @@ const USERS = [
   ['viewer@demo.test', 'Victor Viewer', 'viewer'],
 ] as const;
 
-const db = await openDb(undefined, process.env.DATABASE_URL ? undefined : '.data/pglite');
+const dir = process.env.DATABASE_URL ? undefined : '.data/pglite';
+console.log(`Database: ${dir ? resolve(dir) : 'DATABASE_URL'}`);
+const db = await openDb(undefined, dir);
 for (const [email, name, role] of USERS) {
-  try {
+  const [existing] = await db.tx(q => q('SELECT id FROM users WHERE lower(email) = $1', [email]));
+  if (!existing) {
     await addUser(db, { tenant: 'Demo Site', email, name, role, password: PASSWORD });
     console.log(`Added ${email} (${role})`);
-  } catch {
-    console.log(`${email} already exists, skipped`);
+    continue;
   }
+  const hash = await hashPassword(PASSWORD);
+  await db.tx(async q => {
+    await q(`SELECT set_config('app.reason', 'Demo user reset by npm run demo:seed', true)`);
+    await q(
+      `UPDATE users SET password_hash = $2, password_changed_at = now(), must_change_password = false, failed_logins = 0,
+         locked_until = NULL, totp_enabled = false, totp_secret = NULL, totp_last_step = 0, active = true, role = $3 WHERE id = $1`,
+      [existing.id, hash, role]
+    );
+    await q('DELETE FROM sessions WHERE user_id = $1', [existing.id]);
+  });
+  console.log(`Reset ${email} (${role}): password, lockout and two-factor`);
 }
 console.log(`Password for all demo users: ${PASSWORD}`);
+console.log('Delete any old CCS-eCTD entries for these users from your authenticator app; each user scans a new QR code at the next sign-in.');
 process.exit(0);

@@ -10,7 +10,10 @@ const api = (): Plugin => ({
     const { getRequestListener } = await import('@hono/node-server');
     const { openDb } = await server.ssrLoadModule('/server/db.ts');
     const { createApp } = await server.ssrLoadModule('/server/app.ts');
-    const handle = getRequestListener(createApp(await openDb(undefined, process.env.DATABASE_URL ? undefined : '.data/pglite')).fetch);
+    const dir = process.env.DATABASE_URL ? undefined : '.data/pglite';
+    const { resolve } = await import('node:path');
+    server.config.logger.info(`  ➜  Database: ${dir ? resolve(dir) : 'DATABASE_URL'}`);
+    const handle = getRequestListener(createApp(await openDb(undefined, dir)).fetch);
     server.middlewares.use((req, res, next) => (req.url?.startsWith('/api/') ? handle(req, res) : next()));
   },
 });

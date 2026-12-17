@@ -59,6 +59,26 @@ All four use the password **Demo-Password-2026** (site "Demo Site"). These are f
 
 The first time each user signs in, the app shows a QR code. Scan it with the authenticator app and type the 6-digit code. Each user gets its own entry in the app.
 
+## If sign-in says "Wrong email, password or code"
+
+Reset the demo users. This keeps any data you entered.
+
+1. In the PowerShell window running the app, press `Ctrl+C` to stop it. The reset must not run while the app is running.
+2. Run:
+   ```powershell
+   cd "C:\Claude projects\mini-ccs-2edc0"
+   git pull
+   npm run demo:seed
+   ```
+   It should print `Reset editor@demo.test …` (or `Added …`) for each user.
+3. On your phone, delete any old **CCS-eCTD** entries from the authenticator app.
+4. Run `npm run dev`, open http://localhost:5173 and sign in as editor@demo.test with **Demo-Password-2026**. You should now see the QR code. Scan it and type the 6-digit code.
+
+What the screens tell you:
+- **The error appears straight after the password, with no code box:** the app can't find the user or the password. Check that `npm run demo:seed` and `npm run dev` print the same `Database:` folder. If they differ, you ran them in different folders.
+- **You see the QR code or a code box:** the password is right. If the code is then refused, set your phone's date and time to automatic and use the newest code.
+- **"Account locked…":** 5 wrong tries. Reset as above, or wait 15 minutes.
+
 ## 4. What to try
 
 **Sign-in and two-factor**
