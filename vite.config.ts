@@ -1,4 +1,18 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({ plugins: [react()] });
+/** Serves the API from the dev server, with an embedded database in .data/ (no Postgres needed locally). */
+const api = (): Plugin => ({
+  name: 'ccs-api',
+  apply: 'serve',
+  async configureServer(server) {
+    if (process.env.VITEST) return;
+    const { getRequestListener } = await import('@hono/node-server');
+    const { openDb } = await server.ssrLoadModule('/server/db.ts');
+    const { createApp } = await server.ssrLoadModule('/server/app.ts');
+    const handle = getRequestListener(createApp(await openDb(undefined, process.env.DATABASE_URL ? undefined : '.data/pglite')).fetch);
+    server.middlewares.use((req, res, next) => (req.url?.startsWith('/api/') ? handle(req, res) : next()));
+  },
+});
+
+export default defineConfig({ plugins: [react(), api()] });

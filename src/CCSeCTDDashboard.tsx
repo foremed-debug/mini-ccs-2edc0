@@ -2,24 +2,19 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Building2, Users, Activity, Droplets, Wind, Shield, AlertTriangle, TrendingUp, Search, Filter, Download, Settings, ChevronRight, Home, Eye, CheckCircle2, Beaker, AlertCircle, CheckCircle, Thermometer, Bell, X, Upload, Plus, Printer, FileSpreadsheet, Save, RefreshCw, ChevronDown, FileText, Award, Target, TrendingDown, BookOpen, Zap, BarChart3, ExternalLink, FileCheck, Globe , GitBranch, PlayCircle, Clock, Gauge, Calendar, Package, Wrench, ClipboardCheck, Edit, Trash2, ShoppingCart } from 'lucide-react';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, AreaChart, Area, LineChart, Line, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from 'recharts';
 import ControlModule from './modules/ControlModule';
+import { useCollection } from './api';
+import { AuditButton } from './AuditTrail';
+import EntryPanel from './entry/EntryPanel';
+import { buildFoundation, EM_LIMITS } from './entry/compute';
+import { EM_FORMS, FOUNDATION_FORMS } from './entry/forms';
 import { MODULES_BY_TITLE } from './modules/registry';
+import { AssessmentPanel } from './modules/RequirementsChecklist';
+import CcsWorkspace, { useSummary } from './ccs/CcsWorkspace';
 
 // ==================== UTILITY FUNCTIONS ====================
 const COLORS = {
   primary: ['#3b82f6', '#2563eb', '#1d4ed8', '#1e40af', '#1e3a8a'],
   status: { green: '#10b981', amber: '#f59e0b', red: '#ef4444', blue: '#3b82f6', purple: '#a855f7' }
-};
-
-const generateTrendData = (days, endValue, variability) => {
-  const data = [];
-  let value = endValue;
-  for (let i = days; i >= 0; i--) {
-    value += (Math.random() - 0.5) * variability;
-    value = Math.max(0, Math.min(100, value));
-    const date = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-    data.push({ date: date.toISOString().split('T')[0], value: Math.round(value * 10) / 10 });
-  }
-  return data;
 };
 
 const calculateCompositeScore = (kpis) => {
@@ -287,548 +282,6 @@ const getExpiryStatus = (days: number) => {
   return { color: '#10b981', label: 'OK', bgColor: '#d1fae5' };
 };
 
-// ==================== MOCK DATA GENERATOR ====================
-const generateComprehensiveMockData = () => {
-  const generateAccessories = (): Accessory[] => [
-    {
-      accessory_id: 'ACC-001',
-      accessory_name: 'Column Holder',
-      accessory_type: 'Analytical Column Holder',
-      model: 'CH-100',
-      serial_number: 'CH-2024-001',
-      installation_date: '2023-06-15',
-      status: 'Active'
-    },
-    {
-      accessory_id: 'ACC-002',
-      accessory_name: 'Autosampler Tray',
-      accessory_type: 'Sample Holder',
-      model: 'AST-96',
-      installation_date: '2023-06-15',
-      status: 'Active'
-    },
-    {
-      accessory_id: 'ACC-003',
-      accessory_name: 'UV Lamp',
-      accessory_type: 'Detector Component',
-      model: 'UV-D2',
-      serial_number: 'UV-2024-789',
-      installation_date: '2024-03-10',
-      expiry_date: '2025-03-10',
-      status: 'Active'
-    }
-  ];
-
-  const generateServiceHistory = (): ServiceRecord[] => {
-    const services: ServiceRecord[] = [];
-    const types: Array<'Preventive' | 'Corrective' | 'Emergency' | 'Calibration'> = 
-      ['Preventive', 'Corrective', 'Emergency', 'Calibration'];
-    
-    for (let i = 0; i < 5; i++) {
-      const serviceDate = new Date();
-      serviceDate.setMonth(serviceDate.getMonth() - i * 2);
-      
-      services.push({
-        service_id: `SRV-${String(i + 1).padStart(3, '0')}`,
-        service_date: serviceDate.toISOString().split('T')[0],
-        service_type: types[i % types.length],
-        technician: ['John Smith', 'Mike Johnson', 'Sarah Williams', 'David Chen', 'Emma Rodriguez'][i % 5],
-        duration_hours: 2 + Math.random() * 6,
-        cost: 500 + Math.random() * 2000,
-        parts_replaced: i % 2 === 0 ? ['Filter', 'Seal'] : [],
-        findings: 'Equipment operating within specifications',
-        actions_taken: 'Routine maintenance performed, all checks passed',
-        next_service_due: new Date(serviceDate.setMonth(serviceDate.getMonth() + 3)).toISOString().split('T')[0]
-      });
-    }
-    
-    return services;
-  };
-
-  const generateSpareParts = (): SparePart[] => [
-    {
-      part_id: 'SP-001',
-      part_name: 'HEPA Filter',
-      part_number: 'HF-2000-A',
-      quantity_available: 5,
-      minimum_stock: 2,
-      last_ordered: '2024-08-15',
-      supplier: 'FilterTech Inc.',
-      lead_time_days: 14,
-      unit_cost: 450,
-      critical: true,
-      location: 'Warehouse-A-Shelf-3'
-    },
-    {
-      part_id: 'SP-002',
-      part_name: 'Pump Seal Kit',
-      part_number: 'PSK-100',
-      quantity_available: 3,
-      minimum_stock: 1,
-      last_ordered: '2024-09-20',
-      supplier: 'Industrial Supplies Co.',
-      lead_time_days: 7,
-      unit_cost: 125,
-      critical: true,
-      location: 'Warehouse-A-Shelf-5'
-    },
-    {
-      part_id: 'SP-003',
-      part_name: 'UV Detector Lamp',
-      part_number: 'UV-D2-LAMP',
-      quantity_available: 2,
-      minimum_stock: 1,
-      last_ordered: '2024-07-10',
-      supplier: 'Lab Supplies Direct',
-      lead_time_days: 21,
-      unit_cost: 285,
-      critical: false,
-      location: 'Warehouse-B-Shelf-1'
-    }
-  ];
-
-  const generateConsumables = (): Consumable[] => {
-    const today = new Date();
-    return [
-      {
-        consumable_id: 'CON-001',
-        consumable_name: 'HPLC Calibration Standard',
-        lot_number: 'CAL-2024-789',
-        expiry_date: new Date(today.getFullYear(), today.getMonth() + 3, 15).toISOString().split('T')[0],
-        quantity_remaining: 150,
-        unit: 'mL',
-        reorder_point: 50,
-        usage_rate_per_month: 30,
-        supplier: 'ChemSupply Inc.',
-        unit_cost: 2.50,
-        location: 'Fridge-Lab-A'
-      },
-      {
-        consumable_id: 'CON-002',
-        consumable_name: 'Mobile Phase Buffer',
-        lot_number: 'MPB-2024-456',
-        expiry_date: new Date(today.getFullYear(), today.getMonth() + 6, 1).toISOString().split('T')[0],
-        quantity_remaining: 2500,
-        unit: 'mL',
-        reorder_point: 500,
-        usage_rate_per_month: 400,
-        supplier: 'Lab Reagents Co.',
-        unit_cost: 0.75,
-        location: 'Storage-Room-C'
-      },
-      {
-        consumable_id: 'CON-003',
-        consumable_name: 'Syringe Filters (0.45µm)',
-        lot_number: 'SF-2024-123',
-        expiry_date: new Date(today.getFullYear() + 1, today.getMonth(), 15).toISOString().split('T')[0],
-        quantity_remaining: 85,
-        unit: 'units',
-        reorder_point: 25,
-        usage_rate_per_month: 15,
-        supplier: 'FilterTech Inc.',
-        unit_cost: 1.20,
-        location: 'Cabinet-Lab-B'
-      },
-      {
-        consumable_id: 'CON-004',
-        consumable_name: 'Cleaning Solution',
-        lot_number: 'CS-2024-987',
-        expiry_date: new Date(today.getFullYear(), today.getMonth() + 1, 20).toISOString().split('T')[0],
-        quantity_remaining: 45,
-        unit: 'L',
-        reorder_point: 20,
-        usage_rate_per_month: 10,
-        supplier: 'Maintenance Supplies Ltd.',
-        unit_cost: 0.45,
-        location: 'Storage-Room-A'
-      }
-    ];
-  };
-
-  const generateCalibrationHistory = (): CalibrationRecord[] => [
-    {
-      calibration_id: 'CAL-001',
-      calibration_date: '2024-09-15',
-      calibration_type: 'Routine Calibration',
-      reference_standard: 'NIST-STD-12345',
-      results: 'All parameters within ±2% tolerance',
-      pass_fail: 'Pass',
-      certificate_number: 'CERT-2024-0915-001',
-      next_calibration_due: '2025-03-15'
-    },
-    {
-      calibration_id: 'CAL-002',
-      calibration_date: '2024-06-10',
-      calibration_type: 'Performance Verification',
-      reference_standard: 'NIST-STD-12346',
-      results: 'System suitability test passed',
-      pass_fail: 'Pass',
-      certificate_number: 'CERT-2024-0610-002',
-      next_calibration_due: '2024-12-10'
-    },
-    {
-      calibration_id: 'CAL-003',
-      calibration_date: '2024-03-05',
-      calibration_type: 'Multi-Point Calibration',
-      reference_standard: 'NIST-STD-12347',
-      results: 'R² = 0.9998, all points within spec',
-      pass_fail: 'Pass',
-      certificate_number: 'CERT-2024-0305-003',
-      next_calibration_due: '2024-09-05'
-    }
-  ];
-
-  const equipment: Equipment[] = [
-    {
-      equipment_id: 'QC-HPLC-001',
-      equipment_type: 'HPLC System',
-      manufacturer: 'Agilent',
-      model: '1260 Infinity II',
-      serial_number: 'AG1260II-2023-001',
-      department: 'QC',
-      area: 'QC Lab (Main)',
-      cleanroom_grade: 'D',
-      system_owner: 'QC Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ', 'PQ'],
-      current_status: 'Qualified',
-      initial_qual_date: '2023-06-15',
-      qual_report_ref: 'QR-QC-HPLC-001-2023',
-      qualified_by: 'John Smith',
-      approved_by: 'Mary Johnson',
-      risk_level: 'High',
-      risk_justification: 'Critical for release testing',
-      requalification_frequency: 12,
-      next_requal_due: '2025-06-15',
-      days_to_due: 234,
-      overdue_flag: false,
-      performance_score: 98,
-      uptime_percentage: 99,
-      installation_date: '2023-05-01',
-      warranty_expiry: '2026-05-01',
-      last_maintenance_date: '2024-09-15',
-      next_maintenance_due: '2024-12-15',
-      maintenance_frequency_days: 90,
-      total_maintenance_events: 12,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 8500,
-      lifecycle_stage: 'Active',
-      estimated_replacement_date: '2033-05-01'
-    },
-    {
-      equipment_id: 'MFG-MIX-002',
-      equipment_type: 'Mixer',
-      manufacturer: 'GEA',
-      model: 'PMA 600',
-      serial_number: 'GEA-PMA-2020-045',
-      department: 'Manufacturing',
-      area: 'Production Floor 2',
-      cleanroom_grade: 'C',
-      system_owner: 'Production Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ', 'PQ'],
-      current_status: 'Overdue',
-      initial_qual_date: '2020-11-20',
-      qual_report_ref: 'QR-MFG-MIX-002-2020',
-      qualified_by: 'Sarah Williams',
-      approved_by: 'David Chen',
-      risk_level: 'Medium',
-      risk_justification: 'Used in non-sterile manufacturing',
-      requalification_frequency: 24,
-      next_requal_due: '2024-09-20',
-      days_to_due: -34,
-      overdue_flag: true,
-      performance_score: 85,
-      uptime_percentage: 92,
-      installation_date: '2020-10-01',
-      warranty_expiry: '2023-10-01',
-      last_maintenance_date: '2024-07-10',
-      next_maintenance_due: '2024-10-10',
-      maintenance_frequency_days: 90,
-      total_maintenance_events: 32,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 18500,
-      lifecycle_stage: 'Aging',
-      estimated_replacement_date: '2028-10-01'
-    },
-    {
-      equipment_id: 'UTIL-WFI-003',
-      equipment_type: 'WFI System',
-      manufacturer: 'MECO',
-      model: 'MASTERpure',
-      serial_number: 'MECO-WFI-2021-003',
-      department: 'Utilities',
-      area: 'Utility Room',
-      system_owner: 'Engineering Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ', 'PQ'],
-      current_status: 'Qualified',
-      initial_qual_date: '2021-08-10',
-      qual_report_ref: 'QR-UTIL-WFI-003-2021',
-      qualified_by: 'Mike Johnson',
-      approved_by: 'Patricia Wong',
-      risk_level: 'High',
-      risk_justification: 'Critical utility for manufacturing',
-      requalification_frequency: 12,
-      next_requal_due: '2025-08-10',
-      days_to_due: 290,
-      overdue_flag: false,
-      performance_score: 97,
-      uptime_percentage: 98,
-      installation_date: '2021-06-01',
-      warranty_expiry: '2024-06-01',
-      last_maintenance_date: '2024-09-20',
-      next_maintenance_due: '2024-10-20',
-      maintenance_frequency_days: 30,
-      total_maintenance_events: 42,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 28000,
-      lifecycle_stage: 'Active',
-      estimated_replacement_date: '2031-06-01'
-    },
-    {
-      equipment_id: 'QC-GC-004',
-      equipment_type: 'Gas Chromatograph',
-      manufacturer: 'Shimadzu',
-      model: 'GC-2030',
-      serial_number: 'SHZ-GC-2024-007',
-      department: 'QC',
-      area: 'QC Lab (Residuals)',
-      cleanroom_grade: 'D',
-      system_owner: 'QC Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ'],
-      current_status: 'In Progress',
-      initial_qual_date: '2024-08-01',
-      qual_report_ref: 'QR-QC-GC-004-2024',
-      qualified_by: 'Emma Rodriguez',
-      approved_by: 'Steven Kim',
-      risk_level: 'Medium',
-      risk_justification: 'Used for residual solvent testing',
-      requalification_frequency: 18,
-      next_requal_due: '2026-02-01',
-      days_to_due: 465,
-      overdue_flag: false,
-      performance_score: 95,
-      uptime_percentage: 96,
-      installation_date: '2024-07-01',
-      warranty_expiry: '2027-07-01',
-      last_maintenance_date: '2024-09-01',
-      next_maintenance_due: '2024-12-01',
-      maintenance_frequency_days: 90,
-      total_maintenance_events: 3,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 850,
-      lifecycle_stage: 'New',
-      estimated_replacement_date: '2034-07-01'
-    },
-    {
-      equipment_id: 'PROD-FBD-005',
-      equipment_type: 'Fluid Bed Dryer',
-      manufacturer: 'Glatt',
-      model: 'WSG 30',
-      serial_number: 'GLT-FBD-2022-012',
-      department: 'Manufacturing',
-      area: 'Production Floor 3',
-      cleanroom_grade: 'C',
-      system_owner: 'Production Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ', 'PQ'],
-      current_status: 'Qualified',
-      initial_qual_date: '2022-10-01',
-      qual_report_ref: 'QR-PROD-FBD-005-2022',
-      qualified_by: 'Robert Lee',
-      approved_by: 'Jennifer Davis',
-      risk_level: 'High',
-      risk_justification: 'Critical drying process equipment',
-      requalification_frequency: 18,
-      next_requal_due: '2025-04-01',
-      days_to_due: 159,
-      overdue_flag: false,
-      performance_score: 94,
-      uptime_percentage: 97,
-      installation_date: '2022-08-01',
-      warranty_expiry: '2025-08-01',
-      last_maintenance_date: '2024-08-15',
-      next_maintenance_due: '2024-11-15',
-      maintenance_frequency_days: 90,
-      total_maintenance_events: 22,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 12000,
-      lifecycle_stage: 'Active',
-      estimated_replacement_date: '2032-08-01'
-    },
-    {
-      equipment_id: 'LAB-ICP-006',
-      equipment_type: 'ICP-MS',
-      manufacturer: 'PerkinElmer',
-      model: 'NexION 2000',
-      serial_number: 'PE-ICP-2023-089',
-      department: 'QC',
-      area: 'QC Lab (Metals)',
-      cleanroom_grade: 'D',
-      system_owner: 'QC Manager',
-      qualification_stages: ['DQ', 'IQ', 'OQ', 'PQ'],
-      current_status: 'Qualified',
-      initial_qual_date: '2023-09-05',
-      qual_report_ref: 'QR-LAB-ICP-006-2023',
-      qualified_by: 'Patricia Wong',
-      approved_by: 'Steven Kim',
-      risk_level: 'Medium',
-      risk_justification: 'Used for elemental impurities testing',
-      requalification_frequency: 18,
-      next_requal_due: '2025-03-05',
-      days_to_due: 132,
-      overdue_flag: false,
-      performance_score: 96,
-      uptime_percentage: 98,
-      installation_date: '2023-08-01',
-      warranty_expiry: '2026-08-01',
-      last_maintenance_date: '2024-09-10',
-      next_maintenance_due: '2024-12-10',
-      maintenance_frequency_days: 90,
-      total_maintenance_events: 10,
-      spare_parts: generateSpareParts(),
-      consumables: generateConsumables(),
-      accessories: generateAccessories(),
-      service_history: generateServiceHistory(),
-      calibration_history: generateCalibrationHistory(),
-      operational_hours: 4200,
-      lifecycle_stage: 'Active',
-      estimated_replacement_date: '2033-08-01'
-    }
-  ];
-
-  // Generate 12-month trend data with realistic values
-  const trendData: TrendDataPoint[] = [];
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const currentMonth = new Date().getMonth();
-  
-  for (let i = 0; i < 12; i++) {
-    const monthIndex = (currentMonth - 11 + i + 12) % 12;
-    const seasonFactor = Math.sin((monthIndex / 12) * Math.PI * 2) * 5 + 85;
-    
-    trendData.push({
-      month: months[monthIndex],
-      qualified: Math.floor(seasonFactor + Math.random() * 10),
-      inProgress: 3 + Math.floor(Math.random() * 7),
-      overdue: Math.floor(Math.random() * 4),
-      performanceScore: 85 + Math.random() * 15,
-      uptimePercentage: 92 + Math.random() * 7,
-      maintenanceEvents: 3 + Math.floor(Math.random() * 6),
-      calibrationsDue: 1 + Math.floor(Math.random() * 5),
-      serviceCount: 4 + Math.floor(Math.random() * 4),
-      spareParts: 6 + Math.floor(Math.random() * 8),
-      consumablesExpiring: Math.floor(Math.random() * 7),
-      operationalHours: 650 + Math.floor(Math.random() * 150)
-    });
-  }
-
-  return { equipment, trendData };
-};
-
-// Generate schedule data
-const generateScheduleData = (): ScheduleItem[] => {
-  const today = new Date();
-  const schedules: ScheduleItem[] = [];
-  
-  // Equipment purchases
-  for (let i = 1; i <= 3; i++) {
-    const date = new Date(today);
-    date.setMonth(date.getMonth() + i * 3);
-    schedules.push({
-      id: `EQ-${i}`,
-      type: 'Equipment',
-      item_name: `Equipment Purchase ${i}`,
-      scheduled_date: date.toISOString().split('T')[0],
-      status: i === 1 ? 'Ordered' : 'Pending',
-      cost: 50000 + Math.random() * 100000,
-      priority: i === 1 ? 'High' : 'Medium',
-      notes: `Planned equipment acquisition Q${Math.ceil((today.getMonth() + i * 3) / 3)}`
-    });
-  }
-  
-  // Spare parts
-  for (let i = 1; i <= 6; i++) {
-    const date = new Date(today);
-    date.setMonth(date.getMonth() + i * 2);
-    schedules.push({
-      id: `SP-${i}`,
-      type: 'Spare Part',
-      item_name: `Spare Parts Order ${i}`,
-      scheduled_date: date.toISOString().split('T')[0],
-      status: i <= 2 ? 'Completed' : 'Pending',
-      cost: 1000 + Math.random() * 5000,
-      priority: i % 3 === 0 ? 'High' : 'Medium',
-      notes: `Bimonthly spare parts replenishment`
-    });
-  }
-  
-  // Consumables
-  for (let i = 1; i <= 12; i++) {
-    const date = new Date(today);
-    date.setMonth(date.getMonth() + i);
-    schedules.push({
-      id: `CON-${i}`,
-      type: 'Consumable',
-      item_name: `Consumables Restock ${i}`,
-      scheduled_date: date.toISOString().split('T')[0],
-      status: i <= 1 ? 'Completed' : 'Pending',
-      cost: 500 + Math.random() * 2000,
-      priority: 'Medium',
-      notes: `Monthly consumables procurement`
-    });
-  }
-  
-  // Calibrations
-  for (let i = 1; i <= 4; i++) {
-    const date = new Date(today);
-    date.setMonth(date.getMonth() + i * 3);
-    schedules.push({
-      id: `CAL-${i}`,
-      type: 'Calibration',
-      item_name: `Calibration Cycle ${i}`,
-      scheduled_date: date.toISOString().split('T')[0],
-      status: 'Pending',
-      priority: 'High',
-      notes: `Quarterly calibration campaign`
-    });
-  }
-  
-  // Maintenance
-  for (let i = 1; i <= 4; i++) {
-    const date = new Date(today);
-    date.setMonth(date.getMonth() + i * 3);
-    schedules.push({
-      id: `MAINT-${i}`,
-      type: 'Maintenance',
-      item_name: `Preventive Maintenance Cycle ${i}`,
-      scheduled_date: date.toISOString().split('T')[0],
-      status: 'Pending',
-      priority: i === 1 ? 'High' : 'Medium',
-      notes: `Quarterly maintenance shutdown`
-    });
-  }
-  
-  return schedules.sort((a, b) => new Date(a.scheduled_date).getTime() - new Date(b.scheduled_date).getTime());
-};
-
-// ==================== COMPONENTS ====================
 const ConfirmationDialog: React.FC<{
   isOpen: boolean;
   title: string;
@@ -966,7 +419,7 @@ const KPICard = ({ kpi }) => {
 
 // ==================== HVAC DASHBOARD COMPONENT ====================
 const HVACDashboard = () => {
-  const [data, setData] = useState([]);
+  const [data, hvac] = useCollection<any>('hvac-readings');
   const [selectedSite, setSelectedSite] = useState('All Sites');
   const [selectedBuilding, setSelectedBuilding] = useState('All Buildings');
   const [selectedRoom, setSelectedRoom] = useState('All Rooms');
@@ -991,47 +444,6 @@ const HVACDashboard = () => {
     rh: ''
   });
 
-  useEffect(() => {
-    const mockData = [];
-    const sites = ['ARE-SHJ-WH', 'ARE-DXB-Plant', 'OMN-MCT-Plant', 'SAU-RYD-Facility'];
-    const buildings = ['B1', 'B2', 'B3'];
-    const rooms = [
-      'Aseptic_Core', 'Critical_Zone_A', 'Filling_Line_1', 'Filling_Line_2',
-      'Background_Zone', 'Transfer_Room', 'Gowning_Room_B', 'Material_Airlock',
-      'Weighing_Room', 'Compounding_Room', 'Prep_Room', 'Staging_Area',
-      'Warehouse_Corridor', 'Material_Storage', 'QC_Lab', 'Packaging_Area'
-    ];
-    const grades = ['A', 'B', 'C', 'D'];
-    
-    for (let i = 0; i < 300; i++) {
-      const dp = 10 + Math.random() * 20;
-      const temp = 18 + Math.random() * 5;
-      const rh = 40 + Math.random() * 25;
-      const ach = 50 + Math.random() * 30;
-      const alerts = Math.random() > 0.7;
-      
-      mockData.push({
-        id: i + 1,
-        timestamp: new Date(Date.now() - Math.random() * 86400000).toISOString(),
-        site: sites[Math.floor(Math.random() * sites.length)],
-        building: buildings[Math.floor(Math.random() * buildings.length)],
-        room: rooms[Math.floor(Math.random() * rooms.length)],
-        grade: grades[Math.floor(Math.random() * grades.length)],
-        dpActual: dp,
-        tempActual: temp,
-        rhActual: rh,
-        achActual: ach,
-        velocityActual: 0.3 + Math.random() * 0.3,
-        doorEvents: Math.floor(Math.random() * 5),
-        status: alerts ? (Math.random() > 0.5 ? 'ALERT' : 'CRITICAL_ALERT') : 'NORMAL',
-        dpAlert: Math.random() > 0.8,
-        tempAlert: Math.random() > 0.85,
-        rhAlert: Math.random() > 0.75,
-        achAlert: Math.random() > 0.8
-      });
-    }
-    setData(mockData);
-  }, []);
 
   useEffect(() => {
     if (autoRefresh) {
@@ -1044,7 +456,7 @@ const HVACDashboard = () => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const text = event.target.result;
       const lines = text.split('\n');
       const newRecords = [];
@@ -1052,7 +464,7 @@ const HVACDashboard = () => {
         if (lines[i].trim()) {
           const values = lines[i].split(',');
           newRecords.push({
-            id: data.length + i,
+            id: crypto.randomUUID(),
             timestamp: new Date().toISOString(),
             site: values[0] || 'ARE-SHJ-WH',
             building: values[1] || 'B1',
@@ -1067,16 +479,15 @@ const HVACDashboard = () => {
           });
         }
       }
-      setData([...newRecords, ...data]);
       setShowImportModal(false);
-      setNotifications([{id: Date.now(), msg: `Imported ${newRecords.length} records`}, ...notifications].slice(0, 5));
+      if (newRecords.length && await hvac.add(...newRecords)) setNotifications([{id: Date.now(), msg: `Imported ${newRecords.length} records`}, ...notifications].slice(0, 5));
     };
     reader.readAsText(file);
   };
 
-  const handleManualSubmit = () => {
+  const handleManualSubmit = async () => {
     const newRecord = {
-      id: data.length + 1,
+      id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       site: entry.site,
       building: entry.building,
@@ -1089,7 +500,7 @@ const HVACDashboard = () => {
       velocityActual: 0.4,
       status: 'NORMAL'
     };
-    setData([newRecord, ...data]);
+    if (!(await hvac.add(newRecord))) return;
     setShowManualModal(false);
     setNotifications([{id: Date.now(), msg: 'Entry added'}, ...notifications].slice(0, 5));
   };
@@ -1205,6 +616,7 @@ const HVACDashboard = () => {
                   </span>
                 )}
               </button>
+              <span className="text-gray-900"><AuditButton moduleId="hvac-readings" label="HVAC" /></span>
               <button onClick={() => setShowManualModal(true)} className="px-3 py-2 bg-purple-600 hover:bg-purple-700 rounded-lg flex items-center gap-2 text-sm">
                 <Plus className="w-4 h-4" />Entry
               </button>
@@ -1530,12 +942,18 @@ const HVACDashboard = () => {
 // ==================== ENVIRONMENTAL MONITORING DASHBOARD ====================
 const EnvironmentalMonitoringDashboard = () => {
   const [activeTab, setActiveTab] = useState('overview');
-  const [data, setData] = useState({
-    nonViableParticles: [],
-    viableAir: [],
-    surfaceContact: [],
-    personnelMonitoring: []
-  });
+  const emLists = {
+    'em-nvp': useCollection<any>('em-nvp'),
+    'em-viable': useCollection<any>('em-viable'),
+    'em-surface': useCollection<any>('em-surface'),
+    'em-personnel': useCollection<any>('em-personnel'),
+  };
+  const data = {
+    nonViableParticles: emLists['em-nvp'][0],
+    viableAir: emLists['em-viable'][0],
+    surfaceContact: emLists['em-surface'][0],
+    personnelMonitoring: emLists['em-personnel'][0],
+  };
   const [filters, setFilters] = useState({
     grade: 'All',
     site: 'All',
@@ -1543,121 +961,8 @@ const EnvironmentalMonitoringDashboard = () => {
     room: 'All'
   });
 
-  const gmplLimits = {
-    A: { atRest: { p05: 3520, p50: 20, viable: 1, surface: 3, personnel: 3 }, operational: { p05: 3520, p50: 20, viable: 1, surface: 3, personnel: 3 } },
-    B: { atRest: { p05: 3520, p50: 29, viable: 10, surface: 10, personnel: 5 }, operational: { p05: 352000, p50: 2900, viable: 10, surface: 10, personnel: 5 } },
-    C: { atRest: { p05: 352000, p50: 2900, viable: 100, surface: 50, personnel: 25 }, operational: { p05: 3520000, p50: 29000, viable: 100, surface: 50, personnel: 25 } },
-    D: { atRest: { p05: 3520000, p50: 29000, viable: 200, surface: 100, personnel: 50 }, operational: { p05: null, p50: null, viable: 200, surface: 100, personnel: 50 } }
-  };
+  const gmplLimits = EM_LIMITS;
 
-  useEffect(() => {
-    const sites = ['ARE-DXB-Plant', 'ARE-SHJ-WH', 'OMN-MCT-Plant'];
-    const rooms = ['Filling_L1', 'Background_B', 'Compounding_C', 'Weighing_D'];
-    const grades = ['A', 'B', 'C', 'D'];
-    const states = ['At-rest', 'Operational'];
-    
-    const nvpData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const state = states[i % 2];
-      const limits = gmplLimits[grade][state === 'At-rest' ? 'atRest' : 'operational'];
-      const count05 = Math.floor(Math.random() * 1000000);
-      const count50 = Math.floor(Math.random() * 10000);
-      
-      nvpData.push({
-        id: 'NVP-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        state: state,
-        count_0_5: count05,
-        count_5_0: count50,
-        alert_0_5: count05 > limits.p05 && count05 <= limits.p05 * 1.2,
-        action_0_5: count05 > limits.p05 * 1.2,
-        alert_5_0: count50 > limits.p50 && count50 <= limits.p50 * 1.2,
-        action_5_0: count50 > limits.p50 * 1.2,
-        status_0_5: count05 > limits.p05 * 1.2 ? 'ACTION' : count05 > limits.p05 ? 'ALERT' : 'OK',
-        status_5_0: count50 > limits.p50 * 1.2 ? 'ACTION' : count50 > limits.p50 ? 'ALERT' : 'OK'
-      });
-    }
-
-    const organisms = ['Staphylococcus sp.', 'Bacillus sp.', 'Micrococcus sp.', 'Yeast', 'Mold'];
-    const viableData = [];
-    
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const state = states[i % 2];
-      const limits = gmplLimits[grade][state === 'At-rest' ? 'atRest' : 'operational'];
-      const cfu = Math.floor(Math.random() * 150);
-      
-      viableData.push({
-        id: 'VA-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        state: state,
-        monitoringType: i % 2 === 0 ? 'Air Sampler' : 'Settle Plates',
-        cfu: cfu,
-        organism: organisms[i % 5],
-        sentinelFlag: organisms[i % 5] === 'Mold' && Math.random() > 0.8,
-        alert: cfu > limits.viable && cfu <= limits.viable * 1.5,
-        action: cfu > limits.viable * 1.5,
-        status: cfu > limits.viable * 1.5 ? 'ACTION' : cfu > limits.viable ? 'ALERT' : 'OK'
-      });
-    }
-
-    const surfaceData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const limits = gmplLimits[grade].atRest;
-      const cfu = Math.floor(Math.random() * 100);
-      
-      surfaceData.push({
-        id: 'SC-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        surfaceType: ['Floor', 'Door handle', 'Equipment panel'][i % 3],
-        cfu: cfu,
-        alert: cfu > limits.surface && cfu <= limits.surface * 1.5,
-        action: cfu > limits.surface * 1.5,
-        status: cfu > limits.surface * 1.5 ? 'ACTION' : cfu > limits.surface ? 'ALERT' : 'OK'
-      });
-    }
-
-    const personnelData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const limits = gmplLimits[grade].atRest;
-      const cfu = Math.floor(Math.random() * 25);
-      const mediaFail = cfu > 0 && Math.random() > 0.9;
-      
-      personnelData.push({
-        id: 'PM-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        operatorId: 'OP-' + String((i % 20) + 1).padStart(3, '0'),
-        role: ['Operator', 'Supervisor', 'QA'][i % 3],
-        cfu: cfu,
-        mediaFillFail: mediaFail,
-        alert: cfu > limits.personnel && cfu <= limits.personnel * 1.5,
-        action: cfu > limits.personnel * 1.5 || mediaFail,
-        status: cfu > limits.personnel * 1.5 || mediaFail ? 'ACTION' : cfu > limits.personnel ? 'ALERT' : 'OK'
-      });
-    }
-
-    setData({
-      nonViableParticles: nvpData,
-      viableAir: viableData,
-      surfaceContact: surfaceData,
-      personnelMonitoring: personnelData
-    });
-  }, []);
 
   useEffect(() => {
     const handleSetTab = (event) => {
@@ -1994,6 +1299,7 @@ const EnvironmentalMonitoringDashboard = () => {
 
   return (
     <div className="min-h-screen bg-gray-100">
+      <EntryPanel types={EM_FORMS} lists={emLists} />
       <div className="bg-gradient-to-r from-blue-600 to-blue-800 text-white shadow-lg">
         <div className="max-w-7xl mx-auto px-6 py-6">
           <div className="flex items-center justify-between">
@@ -2134,7 +1440,7 @@ const TrainingEffectiveness = ({ data }) => {
   const teiKPI = data.kpis.find(k => k.id === 'tei');
   const qualifiedCount = data.trainingRecords.filter(r => r.status === 'Qualified').length;
   const retrainingCount = data.trainingRecords.filter(r => r.status !== 'Qualified').length;
-  const avgScore = Math.round(data.trainingRecords.reduce((sum, r) => sum + r.assessmentScore, 0) / data.trainingRecords.length);
+  const avgScore = data.trainingRecords.length ? Math.round(data.trainingRecords.reduce((sum, r) => sum + r.assessmentScore, 0) / data.trainingRecords.length) : 0;
 
   return (
     <div className="space-y-6">
@@ -2507,7 +1813,7 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
           </div>
           <div>
             <strong className="text-gray-700">Sampled By:</strong>
-            <div className="mt-1">OP-{Math.floor(Math.random() * 50) + 1}</div>
+            <div className="mt-1">{record.operatorId ?? '—'}</div>
           </div>
         </div>
         <div className="mt-6">
@@ -2539,16 +1845,18 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
     setShowDetailModal(true);
   };
 
-  const sites = ['ARE-SHJ-WH', 'ARE-DXB-Plant', 'OMN-MCT-Plant', 'SAU-RYD-Facility'];
-
-  const trainingTrendData = [
-    { month: 'Jan', actual: 92, target: 95 },
-    { month: 'Feb', actual: 89, target: 95 },
-    { month: 'Mar', actual: 94, target: 95 },
-    { month: 'Apr', actual: 91, target: 95 },
-    { month: 'May', actual: 95, target: 95 },
-    { month: 'Jun', actual: 96, target: 95 }
-  ];
+  // Figures below come from the saved EM personnel samples and training records.
+  const sites = [...new Set(personnelData.emPersonnelData.map(r => r.site))];
+  const roomCount = new Set(personnelData.emPersonnelData.map(r => `${r.site}/${r.room}`)).size;
+  const training = personnelData.trainingRecords;
+  const trainingCompliance = training.length ? (100 * training.filter(r => r.status === 'Qualified').length / training.length).toFixed(1) : '—';
+  const trainingTrendData = Object.entries(training.reduce((acc, r) => {
+    const m = String(r.completionDate).slice(0, 7);
+    (acc[m] ??= []).push(r.tei);
+    return acc;
+  }, {})).sort(([a], [b]) => a.localeCompare(b)).map(([month, teis]: [string, number[]]) => ({
+    month, actual: Math.round(teis.reduce((a, b) => a + b, 0) / teis.length), target: 85
+  }));
 
   const filteredEMData = personnelData.emPersonnelData.filter(record =>
     record.room.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -2643,11 +1951,11 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
               <div className="text-green-100 text-sm">Active Sites</div>
             </div>
             <div className="bg-gradient-to-br from-purple-500 to-purple-600 text-white rounded-lg shadow p-6">
-              <div className="text-3xl font-bold mb-1">16</div>
+              <div className="text-3xl font-bold mb-1">{roomCount}</div>
               <div className="text-purple-100 text-sm">Monitored Rooms</div>
             </div>
             <div className="bg-gradient-to-br from-amber-500 to-amber-600 text-white rounded-lg shadow p-6">
-              <div className="text-3xl font-bold mb-1">98.2%</div>
+              <div className="text-3xl font-bold mb-1">{trainingCompliance}{training.length ? '%' : ''}</div>
               <div className="text-amber-100 text-sm">Training Compliance</div>
             </div>
           </div>
@@ -2932,104 +2240,17 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
 // ==================== FOUNDATION ELEMENTS DASHBOARD ====================
 const FoundationElementsDashboard = ({ onNavigate }) => {
   const [activeTab, setActiveTab] = useState('personnel');
-  const [personnelData, setPersonnelData] = useState(null);
-  const [qrmData, setQRMData] = useState(null);
-  const [scientificData, setScientificData] = useState(null);
+  const foundationLists = {
+    'training-records': useCollection<any>('training-records'),
+    'qrm-risks': useCollection<any>('qrm-risks'),
+    'foundation-measures': useCollection<any>('foundation-measures'),
+  };
+  const [emPersonnel] = useCollection<any>('em-personnel');
+  const { personnelData, qrmData, scientificData } = useMemo(() => buildFoundation(
+    foundationLists['training-records'][0], foundationLists['qrm-risks'][0], foundationLists['foundation-measures'][0], emPersonnel, calculateCompositeScore
+  ), [foundationLists['training-records'][0], foundationLists['qrm-risks'][0], foundationLists['foundation-measures'][0], emPersonnel]);
   const [filters, setFilters] = useState({ dateRange: 'last90days', site: 'All', department: 'All' });
 
-  useEffect(() => {
-    const kpis = [
-      { id: 'tei', name: 'Training Effectiveness Index', current: 88, target: 85, unit: '%', 
-        frequency: 'Monthly', owner: 'QA Training', trend: generateTrendData(90, 88, 3), status: 'GREEN' },
-      { id: 'gowningCompliance', name: 'Gowning Compliance Rate', current: 96, target: 98, unit: '%',
-        frequency: 'Weekly', owner: 'QA/Production', trend: generateTrendData(90, 96, 2), status: 'AMBER' },
-      { id: 'rft', name: 'Right-First-Time Rate', current: 95, target: 97, unit: '%',
-        frequency: 'Per batch', owner: 'Manufacturing', trend: generateTrendData(90, 95, 2), status: 'AMBER' },
-      { id: 'capaEffectiveness', name: 'CAPA Effectiveness', current: 92, target: 90, unit: '%',
-        frequency: 'Quarterly', owner: 'QA', trend: generateTrendData(90, 92, 3), status: 'GREEN' }
-    ];
-
-    const trainingRecords = Array.from({ length: 50 }, (_, i) => {
-      const modules = ['Aseptic Technique', 'Gowning Qualification', 'GMP Basics'];
-      const assessmentScore = Math.floor(70 + Math.random() * 30);
-      const behaviorScore = Math.floor(75 + Math.random() * 25);
-      const tei = Math.round((assessmentScore * 0.6 + behaviorScore * 0.4));
-      return {
-        id: `TR-${1000 + i}`,
-        operatorId: `OP-${100 + Math.floor(Math.random() * 50)}`,
-        module: modules[Math.floor(Math.random() * modules.length)],
-        completionDate: new Date(Date.now() - Math.random() * 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        assessmentScore, behaviorScore, tei,
-        status: tei >= 85 ? 'Qualified' : 'Retraining Required'
-      };
-    });
-
-    const emPersonnelData = Array.from({ length: 100 }, (_, i) => {
-      const grades = ['A', 'B', 'C'];
-      const grade = grades[Math.floor(Math.random() * grades.length)];
-      const cfu = Math.floor(Math.random() * 10);
-      const limits = { A: { alert: 1, action: 1 }, B: { alert: 5, action: 5 }, C: { alert: 25, action: 25 } };
-      const limit = limits[grade];
-      const status = cfu >= limit.action ? 'ACTION' : cfu >= limit.alert ? 'ALERT' : 'OK';
-      return {
-        id: `EM-P-${2000 + i}`,
-        date: new Date(Date.now() - Math.random() * 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        site: ['ARE-SHJ-WH', 'ARE-DXB-MFG'][Math.floor(Math.random() * 2)],
-        room: ['Aseptic_Core', 'Fill_Room'][Math.floor(Math.random() * 2)],
-        grade, operatorId: `OP-${100 + Math.floor(Math.random() * 50)}`, cfu, status
-      };
-    });
-
-    setPersonnelData({
-      kpis,
-      behavioralParams: [
-        { parameter: 'Speaking-Up Index', score: 85, target: 90 },
-        { parameter: '5S Housekeeping', score: 92, target: 95 },
-        { parameter: 'Psychological Safety', score: 82, target: 90 }
-      ],
-      trainingRecords,
-      emPersonnelData,
-      compositeScore: calculateCompositeScore(kpis)
-    });
-
-    const risks = Array.from({ length: 50 }, (_, i) => {
-      const processes = ['Aseptic Filling', 'Media Prep', 'Sterilization'];
-      const severity = Math.ceil(Math.random() * 5);
-      const occurrence = Math.ceil(Math.random() * 5);
-      const detectability = Math.ceil(Math.random() * 5);
-      const rpn = severity * occurrence * detectability;
-      return {
-        id: `RISK-${3000 + i}`,
-        process: processes[Math.floor(Math.random() * processes.length)],
-        severity, occurrence, detectability, rpn,
-        riskLevel: rpn >= 100 ? 'HIGH' : rpn >= 50 ? 'MEDIUM' : 'LOW',
-        owner: ['QA Manager', 'Production Lead'][Math.floor(Math.random() * 2)]
-      };
-    });
-
-    setQRMData({
-      risks,
-      metrics: {
-        riskRegisterCoverage: 100,
-        residualRiskDistribution: {
-          high: risks.filter(r => r.riskLevel === 'HIGH').length,
-          medium: risks.filter(r => r.riskLevel === 'MEDIUM').length,
-          low: risks.filter(r => r.riskLevel === 'LOW').length
-        },
-        topRiskDrift: Math.floor(-10 + Math.random() * 20)
-      },
-      compositeScore: 92
-    });
-
-    setScientificData({
-      domains: [
-        { name: 'Cleanroom & HVAC Science', score: 92, target: 90 },
-        { name: 'Microbiology', score: 95, target: 90 },
-        { name: 'Data Integrity', score: 96, target: 90 }
-      ],
-      compositeScore: 91
-    });
-  }, [filters]);
 
   const foundationScore = useMemo(() => {
     if (!personnelData || !qrmData || !scientificData) return 0;
@@ -3049,6 +2270,7 @@ const FoundationElementsDashboard = ({ onNavigate }) => {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <EntryPanel types={FOUNDATION_FORMS} lists={foundationLists} />
       <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white p-6 shadow-lg">
         <div className="max-w-7xl mx-auto">
           <div className="flex justify-between items-center">
@@ -4674,7 +3896,7 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
   // State management
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [loading, setLoading] = useState<boolean>(true);
-  const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [equipment, equipmentList] = useCollection<Equipment>('equipment');
   const [trendData, setTrendData] = useState<TrendDataPoint[]>([]);
   const [scheduleData, setScheduleData] = useState<ScheduleItem[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -4715,14 +3937,9 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
 
   // Load data on mount
   useEffect(() => {
+    // Notifications come from the saved equipment list.
     const loadData = async () => {
-      setLoading(true);
-      await new Promise(resolve => setTimeout(resolve, 500));
-      const { equipment: mockEquipment, trendData: mockTrendData } = generateComprehensiveMockData();
-      const mockScheduleData = generateScheduleData();
-      setEquipment(mockEquipment);
-      setTrendData(mockTrendData);
-      setScheduleData(mockScheduleData);
+      const mockEquipment = equipment;
       
       // Generate notifications
       const newNotifications: NotificationItem[] = [];
@@ -4775,7 +3992,7 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
     };
     
     loadData();
-  }, []);
+  }, [equipment]);
 
   // Filter equipment
   const filteredEquipment = useMemo(() => {
@@ -4867,10 +4084,9 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
   const handleDeleteEquipment = (eq: Equipment) => {
     setConfirmTitle('Delete Equipment');
     setConfirmMessage(`Are you sure you want to delete ${eq.equipment_id}? This action cannot be undone.`);
-    setConfirmAction(() => () => {
-      setEquipment(prev => prev.filter(e => e.equipment_id !== eq.equipment_id));
-      showAlert('success', `${eq.equipment_id} deleted successfully`);
+    setConfirmAction(() => async () => {
       setShowConfirmDialog(false);
+      if (await equipmentList.retire(eq as any)) showAlert('success', `${eq.equipment_id} removed`);
     });
     setShowConfirmDialog(true);
   };
@@ -4996,7 +4212,7 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
   };
 
   // Submit handlers
-  const handleSubmitNewEquipment = (e: React.FormEvent) => {
+  const handleSubmitNewEquipment = async (e: React.FormEvent) => {
     e.preventDefault();
     const newEq: Equipment = {
       ...newEquipmentForm,
@@ -5024,7 +4240,7 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
       accessories: []
     } as Equipment;
     
-    setEquipment(prev => [...prev, newEq]);
+    if (!(await equipmentList.add(newEq))) return;
     showAlert('success', `Equipment ${newEq.equipment_id} added successfully!`);
     setShowModal(false);
     setNewEquipmentForm({});
@@ -5107,6 +4323,7 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
             <h1 style={{ fontSize: '28px', fontWeight: 700, color: '#111827', marginBottom: '4px' }}>
               Qualification & Validation Dashboard
             </h1>
+            <AuditButton moduleId="equipment" label="Equipment" />
             <p style={{ fontSize: '14px', color: '#6b7280' }}>Comprehensive equipment qualification and validation tracking</p>
           </div>
           <div style={{ display: 'flex', gap: '12px' }}>
@@ -7909,118 +7126,25 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
 const ValidationOfControlsDashboard = ({ onNavigate }) => {
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedParameter, setSelectedParameter] = useState('DP');
-  const [hvacData, setHvacData] = useState([]);
-  const [changeControls, setChangeControls] = useState([]);
-  const [capas, setCAPAs] = useState([]);
+  const [readings] = useCollection<any>('hvac-readings');
+  const [changeControls, changeList] = useCollection<any>('change-controls');
+  const [capas, capaList] = useCollection<any>('capas');
   const [showQualificationDashboard, setShowQualificationDashboard] = useState(false);
-  
-  useEffect(() => {
-    // Initialize sample data
-    const mockHVAC = [];
-    for (let i = 0; i < 50; i++) {
-      mockHVAC.push({
-        Record_ID: i,
-        Time_stamp: new Date(Date.now() - i * 3600000).toISOString(),
-        DP_Actual_Pa: 14 + Math.random() * 3,
-        Temp_Actual_C: 20 + Math.random() * 2,
-        RH_Actual_percent: 44 + Math.random() * 4,
-        ACH_Actual: 18 + Math.random() * 4
-      });
-    }
-    setHvacData(mockHVAC);
-    
-    // Initialize Change Controls
-    setChangeControls([
-      {
-        id: 'CC-2025-001',
-        changeType: 'PID Parameter Adjustment',
-        description: 'DP PID tuning optimization',
-        justification: 'Improve stability and reduce oscillations',
-        riskAssessment: 'Low - Standard procedure with rollback',
-        status: 'Under Review',
-        priority: 'Medium',
-        submittedBy: 'John Smith',
-        submittedDate: '2025-10-01T10:00:00Z',
-        affectedSystems: ['HVAC-B1-AsepticCore'],
-        pidAdjustments: {
-          Kp: 1.2, Ki: 0.15, Kd: 0.08,
-          setpoint: 15, processVariable: 14.5,
-          error: 0.5, integral: 0, derivative: 0, output: 0
-        }
-      },
-      {
-        id: 'CC-2025-002',
-        changeType: 'Temperature Control Update',
-        description: 'Seasonal temperature adjustment',
-        justification: 'Maintain optimal conditions',
-        riskAssessment: 'Low - Within validated range',
-        status: 'Approved',
-        priority: 'Low',
-        submittedBy: 'Sarah Johnson',
-        submittedDate: '2025-09-15T14:30:00Z',
-        approvedBy: 'QA Manager',
-        affectedSystems: ['HVAC-B2-FillRoom']
-      }
-    ]);
-    
-    // Initialize CAPAs
-    setCAPAs([
-      {
-        id: 'CAPA-2025-001',
-        type: 'Corrective',
-        description: 'Repeated DP alerts in Filling Room 1',
-        rootCause: 'HEPA filter approaching end of life',
-        actionPlan: 'Schedule HEPA replacement during maintenance',
-        status: 'In Progress',
-        priority: 'High',
-        assignedTo: 'Maintenance Team',
-        dueDate: '2025-11-15T00:00:00Z',
-        relatedValidation: 'Validated Facilities'
-      },
-      {
-        id: 'CAPA-2025-002',
-        type: 'Preventive',
-        description: 'Implement predictive maintenance for HVAC',
-        rootCause: 'Historical failure patterns identified',
-        actionPlan: 'Install sensors and ML-based monitoring',
-        status: 'Under Review',
-        priority: 'Medium',
-        assignedTo: 'Engineering Team',
-        dueDate: '2025-12-31T00:00:00Z',
-        relatedValidation: 'Qualified Equipment'
-      },
-      {
-        id: 'CAPA-2025-003',
-        type: 'Corrective',
-        description: 'Temperature excursion weekend event',
-        rootCause: 'Chiller malfunction - low refrigerant',
-        actionPlan: 'Refrigerant replenished, monitoring increased',
-        status: 'Closed',
-        priority: 'Critical',
-        assignedTo: 'HVAC Specialist',
-        dueDate: '2025-10-10T00:00:00Z',
-        completedDate: '2025-10-12T15:00:00Z',
-        effectiveness: 'Effective',
-        relatedValidation: 'Validated Facilities'
-      }
-    ]);
-  }, []);
-  
-  const handleChangeControlUpdate = (change) => {
-    setChangeControls(prev => prev.map(c => c.id === change.id ? change : c));
-  };
-  
-  const handleCAPAUpdate = (capa) => {
-    setCAPAs(prev => prev.map(c => c.id === capa.id ? capa : c));
-  };
-  
-  const handleAddChangeControl = (change) => {
-    setChangeControls(prev => [...prev, change]);
-  };
-  
-  const handleAddCAPA = (capa) => {
-    setCAPAs(prev => [...prev, capa]);
-  };
+
+  // Trending and SPC use the saved HVAC readings, newest first.
+  const hvacData = useMemo(() => [...readings].sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp))).map((r, i) => ({
+    Record_ID: i,
+    Time_stamp: r.timestamp,
+    DP_Actual_Pa: Number(r.dpActual),
+    Temp_Actual_C: Number(r.tempActual),
+    RH_Actual_percent: Number(r.rhActual),
+    ACH_Actual: Number(r.achActual),
+  })), [readings]);
+
+  const handleChangeControlUpdate = (change) => changeList.update(changeControls.find(c => c._id === change._id), change);
+  const handleCAPAUpdate = (capa) => capaList.update(capas.find(c => c._id === capa._id), capa);
+  const handleAddChangeControl = (change) => changeList.add(change);
+  const handleAddCAPA = (capa) => capaList.add(capa);
   
   const validationItems = [
     { name: 'Trained Personnel', percentage: 92 },
@@ -8056,6 +7180,7 @@ const ValidationOfControlsDashboard = ({ onNavigate }) => {
         <div className="flex items-center justify-between mb-4">
           <div className="flex-1">
             <h2 className="text-2xl font-bold">Validation of Controls</h2>
+            <div className="text-gray-900 mt-2 flex gap-2"><AuditButton moduleId="change-controls" label="Change control" /><AuditButton moduleId="capas" label="CAPA" /></div>
             <p className="text-sm text-green-100 mt-1">Overall Completion: 90%</p>
           </div>
           <div className="flex gap-2">
@@ -8295,6 +7420,8 @@ const ValidationOfControlsDashboard = ({ onNavigate }) => {
 const CCSeCTDDashboard = () => {
   const [activeView, setActiveView] = useState('main');
   const [activeDashboard, setActiveDashboard] = useState(null);
+  // Reloaded each time the main page is shown, so tiles reflect checklists saved on sub-pages.
+  const summary = useSummary(activeView === 'main');
 
   const navigateToDashboard = (dashboardName) => {
     setActiveDashboard(dashboardName);
@@ -8324,57 +7451,33 @@ const CCSeCTDDashboard = () => {
   };
 
   const MainDashboard = () => {
-    const completionData = {
-      governance: { percentage: 85, color: 'bg-blue-500' },
-      monitoring: {
-        overall: 83,
-        personnel: 92,
-        inProcess: 88,
-        material: 80,
-        environmental: 94,
-        utility: 68,
-        pest: 78
-      },
-      validation: {
-        overall: 88,
-        personnelQual: 89,
-        processQual: 85,
-        analyticalQual: 91,
-        facilityQual: 87
-      },
-      contamination: {
-        overall: 87,
-        personnelTraining: 93,
-        processDesign: 86,
-        vendorMaterial: 84,
-        equipmentDesign: 88,
-        facilityDesign: 90
-      },
-      foundation: {
-        overall: 86,
-        personnelAwareness: 87,
-        qualityRisk: 92,
-        scientificKnowledge: 91
-      }
+    // Each tile is the share of its CCS requirements marked met, from saved checklists (src/ccs/summary.ts).
+    const completionData = summary?.tiles ?? {
+      governance: { percentage: 0 },
+      monitoring: { overall: 0, personnel: 0, inProcess: 0, material: 0, environmental: 0, utility: 0, pest: 0 },
+      validation: { overall: 0, personnelQual: 0, processQual: 0, analyticalQual: 0, facilityQual: 0 },
+      contamination: { overall: 0, personnelTraining: 0, processDesign: 0, vendorMaterial: 0, equipmentDesign: 0, facilityDesign: 0 },
+      foundation: { overall: 0, personnelAwareness: 0, qualityRisk: 0, scientificKnowledge: 0 },
     };
-    
+    const m = completionData.monitoring, v = completionData.validation, cc = completionData.contamination, f = completionData.foundation;
+
     const monitoringItems = [
       { 
         name: 'Personnel Monitoring', 
-        percentage: 92, 
+        percentage: m.personnel, 
         icon: Users, 
         onClick: () => navigateToEnvironmentalMonitoringTab('personnel')
       },
-      { name: 'In-process Monitoring', percentage: 88, icon: Activity, onClick: () => navigateToDashboard('In-process Monitoring') },
-      { name: 'Material Monitoring', percentage: 80, icon: Droplets, onClick: () => navigateToDashboard('Material Monitoring') },
+      { name: 'In-process Monitoring', percentage: m.inProcess, icon: Activity, onClick: () => navigateToDashboard('In-process Monitoring') },
+      { name: 'Material Monitoring', percentage: m.material, icon: Droplets, onClick: () => navigateToDashboard('Material Monitoring') },
       { 
         name: 'Environmental Monitoring', 
-        percentage: 94, 
+        percentage: m.environmental, 
         icon: Eye, 
         onClick: () => navigateToDashboard('Environmental Monitoring')
       },
-      { name: 'Utility Monitoring', percentage: 68, icon: Wind, onClick: null, hasSubItems: true },
-      { name: 'Pest Controls', percentage: 78, icon: Shield, onClick: () => navigateToDashboard('Pest Controls') }
+      { name: 'Utility Monitoring', percentage: m.utility, icon: Wind, onClick: null, hasSubItems: true },
+      { name: 'Pest Controls', percentage: m.pest, icon: Shield, onClick: () => navigateToDashboard('Pest Controls') }
     ];
 
     const utilitySubItems = [
@@ -8388,24 +7491,24 @@ const CCSeCTDDashboard = () => {
     ];
 
     const validationItems = [
-      { name: 'Personnel Qual. & Requalification', percentage: 89, target: 'Personnel Qualification & Requalification' },
-      { name: 'Process Qual. & Lifecycle', percentage: 85, target: 'Process Qualification & Lifecycle' },
-      { name: 'Analytical Method Qual. & Lifecycle', percentage: 91, target: 'Analytical Method Qualification & Lifecycle' },
-      { name: 'Facility / Utility / Equip. Qual. & Requalification', percentage: 87 }
+      { name: 'Personnel Qual. & Requalification', percentage: v.personnelQual, target: 'Personnel Qualification & Requalification' },
+      { name: 'Process Qual. & Lifecycle', percentage: v.processQual, target: 'Process Qualification & Lifecycle' },
+      { name: 'Analytical Method Qual. & Lifecycle', percentage: v.analyticalQual, target: 'Analytical Method Qualification & Lifecycle' },
+      { name: 'Facility / Utility / Equip. Qual. & Requalification', percentage: v.facilityQual, target: 'Facility / Utility / Equipment Qualification' }
     ];
 
     const contaminationItems = [
-      { name: 'Personnel Training, Hygiene, & Gowning', percentage: 93, target: 'Personnel Training, Hygiene & Gowning' },
-      { name: 'Process Design', percentage: 86, target: 'Process Design' },
-      { name: 'Vendor, Material, Consumable, Containers', percentage: 84, target: 'Vendor, Material, Consumable, Containers' },
-      { name: 'Equipment Design, Cleaning, Sanitization', percentage: 88, target: 'Equipment Design, Cleaning, Sanitization' },
-      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: 90, target: 'Facility & Utility Design, Cleaning, Sanitization' }
+      { name: 'Personnel Training, Hygiene, & Gowning', percentage: cc.personnelTraining, target: 'Personnel Training, Hygiene & Gowning' },
+      { name: 'Process Design', percentage: cc.processDesign, target: 'Process Design' },
+      { name: 'Vendor, Material, Consumable, Containers', percentage: cc.vendorMaterial, target: 'Vendor, Material, Consumable, Containers' },
+      { name: 'Equipment Design, Cleaning, Sanitization', percentage: cc.equipmentDesign, target: 'Equipment Design, Cleaning, Sanitization' },
+      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: cc.facilityDesign, target: 'Facility & Utility Design, Cleaning, Sanitization' }
     ];
 
     const foundationItems = [
-      { name: 'Personnel Awareness / Quality Culture', percentage: 87, onClick: () => navigateToDashboard('Foundation Elements') },
-      { name: 'Quality Risk Management', percentage: 92, onClick: () => navigateToDashboard('Foundation Elements') },
-      { name: 'Scientific Knowledge', percentage: 91, onClick: () => navigateToDashboard('Foundation Elements') }
+      { name: 'Personnel Awareness / Quality Culture', percentage: f.personnelAwareness, onClick: () => navigateToDashboard('Foundation Elements') },
+      { name: 'Quality Risk Management', percentage: f.qualityRisk, onClick: () => navigateToDashboard('Foundation Elements') },
+      { name: 'Scientific Knowledge', percentage: f.scientificKnowledge, onClick: () => navigateToDashboard('Foundation Elements') }
     ];
 
     return (
@@ -8413,6 +7516,35 @@ const CCSeCTDDashboard = () => {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900">CSS-eCTD Framework</h1>
           <p className="text-sm text-gray-600 mt-2">Contamination Control Strategy - enhanced Common Technical Document</p>
+        </div>
+
+        <div
+          className="bg-white border-2 border-gray-800 rounded-xl p-5 shadow cursor-pointer hover:shadow-lg transition-all"
+          onClick={() => navigateToDashboard('CCS Audit & eCTD')}
+        >
+          <div className="flex items-center justify-between gap-6">
+            <div className="flex items-center gap-3">
+              <ClipboardCheck className="w-8 h-8 text-gray-800" />
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">CCS audit, document and eCTD</h2>
+                <p className="text-sm text-gray-600">Gap heatmap, Annex 1 §2.5 audits, findings and CAPAs, the approved CCS document and its Module 3 export</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-4 text-center shrink-0">
+              {[
+                ['Open findings', summary ? summary.findings.open : '…', summary?.findings.critical],
+                ['Open CAPAs', summary ? summary.capas.open : '…', summary?.capas.overdue],
+                ['Last audit', summary?.audits.latest ? `${summary.audits.latest.scorePct}%` : '—', 0],
+                ['CCS version', summary?.document.current ? `v${summary.document.current.version}` : 'None', 0],
+              ].map(([label, value, bad]) => (
+                <div key={label as string}>
+                  <p className={`text-2xl font-bold ${bad ? 'text-red-600' : 'text-gray-900'}`}>{value}</p>
+                  <p className="text-xs text-gray-500">{label}</p>
+                </div>
+              ))}
+            </div>
+            <ChevronRight className="w-5 h-5 text-gray-500" />
+          </div>
         </div>
 
         <div
@@ -8791,14 +7923,33 @@ const CCSeCTDDashboard = () => {
       <div className="max-w-7xl mx-auto px-6 py-8">
         {activeView === 'main' && <MainDashboard />}
         {activeView === 'subdashboard' && activeDashboard === 'Environmental Monitoring' && (
-          <EnvironmentalMonitoringDashboard />
+          <>
+            <AssessmentPanel unitId="environmental" />
+            <AssessmentPanel unitId="personnel-monitoring" />
+            <EnvironmentalMonitoringDashboard />
+          </>
         )}
         {activeView === 'subdashboard' && activeDashboard === 'HVAC Telemetry' && (
-          <HVACDashboard />
+          <>
+            <AssessmentPanel unitId="hvac" />
+            <HVACDashboard />
+          </>
         )}
         {activeView === 'subdashboard' && activeDashboard === 'Foundation Elements' && (
-          <FoundationElementsDashboard />
+          <>
+            <AssessmentPanel unitId="quality-culture" />
+            <AssessmentPanel unitId="qrm" />
+            <AssessmentPanel unitId="scientific-knowledge" />
+            <FoundationElementsDashboard />
+          </>
         )}
+        {activeView === 'subdashboard' && activeDashboard === 'Facility / Utility / Equipment Qualification' && (
+          <>
+            <AssessmentPanel unitId="facility-qual" />
+            <QualificationValidationDashboard />
+          </>
+        )}
+        {activeView === 'subdashboard' && activeDashboard === 'CCS Audit & eCTD' && <CcsWorkspace />}
         {activeView === 'subdashboard' && MODULES_BY_TITLE[activeDashboard] && (
           <ControlModule key={activeDashboard} module={MODULES_BY_TITLE[activeDashboard]} />
         )}
