@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { MODULES } from '../src/modules/registry';
@@ -31,7 +32,10 @@ function cleanData(raw: unknown, keys: string[]) {
   return out;
 }
 
-export function createApp(db: Db) {
+/** Constant-time comparison of two strings of any length. */
+const sameSecret = (a: string, b: string) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+
+export function createApp(db: Db, opts: { setupToken?: string } = { setupToken: process.env.SETUP_TOKEN }) {
   const app = new Hono<Env>().basePath('/api');
   const actor = (u: User) => ({ userId: u.id, userName: u.full_name, tenantId: u.tenant_id });
 
@@ -50,6 +54,34 @@ export function createApp(db: Db) {
       httpOnly: true, sameSite: 'Strict', path: '/', secure: new URL(c.req.url).protocol === 'https:',
     });
     return c.json({ user: u });
+  });
+
+  /**
+   * First run on a new database: whoever holds the setup code (the SETUP_TOKEN environment variable,
+   * readable only by the hosting account's owner) creates the first site and its administrator.
+   * Closed for good once any user exists.
+   */
+  const noUsers = async () => (await db.tx(q => q('SELECT 1 FROM users LIMIT 1'))).length === 0;
+  app.get('/setup', async c => c.json({ needed: await noUsers(), enabled: !!opts.setupToken }));
+
+  app.post('/setup', async c => {
+    const b = await body(c);
+    const token = str(b.token, 500);
+    if (!opts.setupToken || !token || !sameSecret(token, opts.setupToken)) return c.json({ error: 'The setup code is not right' }, 403);
+    const email = str(b.email, 320).toLowerCase(), name = str(b.full_name, 200), site = str(b.site, 200), pw = str(b.password, 1000);
+    if (!/^[^@\s]+@[^@\s]+$/.test(email) || !name || !site) return c.json({ error: 'Site, name and email are required' }, 400);
+    if (pw.length < MIN_PASSWORD) return c.json({ error: `The password needs at least ${MIN_PASSWORD} characters` }, 400);
+    const hash = await hashPassword(pw);
+    const created = await db.tx(async q => {
+      await q('SELECT pg_advisory_xact_lock(hashtext($1))', ['ccs-first-run-setup']);
+      if ((await q('SELECT 1 FROM users LIMIT 1')).length) return false;
+      await q(`SELECT set_config('app.reason', 'First administrator created at setup', true)`);
+      const [t] = await q('INSERT INTO tenants (name) VALUES ($1) RETURNING id', [site]);
+      await q('INSERT INTO users (tenant_id, email, full_name, role, password_hash) VALUES ($1, $2, $3, $4, $5)', [t.id, email, name, 'admin', hash]);
+      return true;
+    });
+    if (!created) return c.json({ error: 'Setup is already done. Sign in instead.' }, 409);
+    return c.json({ ok: true }, 201);
   });
 
   app.post('/auth/logout', async c => {

@@ -14,6 +14,11 @@ const USERS = [
   ['viewer@demo.test', 'Victor Viewer', 'viewer'],
 ] as const;
 
+// The demo password is published in TESTING.md, so these users must never exist on a hosted database.
+if (process.env.DATABASE_URL && process.env.ALLOW_DEMO_SEED !== 'yes') {
+  console.error('DATABASE_URL is set: refusing to add demo users with a published password to a hosted database.');
+  process.exit(1);
+}
 const dir = process.env.DATABASE_URL ? undefined : '.data/pglite';
 console.log(`Database: ${dir ? resolve(dir) : 'DATABASE_URL'}`);
 const db = await openDb(undefined, dir);

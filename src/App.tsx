@@ -63,6 +63,43 @@ function Login({ onUser }: { onUser: (u: User) => void }) {
   );
 }
 
+/** Shown only on a new database with no users: creates the site and its first administrator. */
+function FirstRunSetup({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
+  const [f, setF] = useState({ token: '', site: '', full_name: '', email: '', password: '', again: '' });
+  const { error, run } = useSubmit();
+  const submit = run(async () => {
+    if (f.password !== f.again) throw new Error('The passwords do not match');
+    const { again, ...rest } = f;
+    await api('POST', '/setup', rest);
+    onDone();
+  });
+  if (!enabled) {
+    return (
+      <Card title="Set up CCS-eCTD" onSubmit={e => e.preventDefault()}>
+        <p className="text-sm text-gray-700">This site has no users yet, and setup is switched off. The hosting account's owner sets a SETUP_TOKEN environment variable to switch it on.</p>
+      </Card>
+    );
+  }
+  const field = (k: keyof typeof f, label: string, type = 'text', auto?: string) => (
+    <label className="block text-sm text-gray-700">{label}
+      <input type={type} autoComplete={auto} required minLength={type === 'password' ? 12 : undefined} value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} className={input} />
+    </label>
+  );
+  return (
+    <Card title="Set up CCS-eCTD" onSubmit={submit}>
+      <p className="text-sm text-gray-600">This creates your site and its first administrator. It works once; after that, the administrator adds everyone else from the Users screen.</p>
+      {field('token', 'Setup code (SETUP_TOKEN in the hosting settings)', 'password', 'off')}
+      {field('site', 'Site or company name')}
+      {field('full_name', 'Your full name', 'text', 'name')}
+      {field('email', 'Your email', 'email', 'username')}
+      {field('password', 'Password (12+ characters)', 'password', 'new-password')}
+      {field('again', 'Password again', 'password', 'new-password')}
+      <Err error={error} />
+      <button type="submit" className={primary}>Create administrator</button>
+    </Card>
+  );
+}
+
 function ChangePassword({ forced, onDone }: { forced: boolean; onDone: () => void }) {
   const [f, setF] = useState({ current: '', next: '', again: '' });
   const { error, run } = useSubmit();
@@ -155,16 +192,19 @@ function GlobalPrompts() {
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [view, setView] = useState<'app' | 'users' | 'password'>('app');
+  const [setup, setSetup] = useState<{ needed: boolean; enabled: boolean } | null>(null);
 
   const refresh = () => api('GET', '/auth/me').then(r => setUser(r.user), () => setUser(null));
   useEffect(() => {
     refresh();
+    api('GET', '/setup').then(setSetup, () => setSetup({ needed: false, enabled: false }));
     const out = () => setUser(null);
     window.addEventListener('ccs:signed-out', out);
     return () => window.removeEventListener('ccs:signed-out', out);
   }, []);
 
   if (user === undefined) return null;
+  if (!user && setup?.needed) return <FirstRunSetup enabled={setup.enabled} onDone={() => setSetup({ needed: false, enabled: false })} />;
   if (!user) return <Login onUser={setUser} />;
   if (user.setup === 'password' || view === 'password') return <ChangePassword forced={user.setup === 'password'} onDone={() => { setView('app'); refresh(); }} />;
   if (user.setup === 'mfa') return <MfaSetup onDone={refresh} />;
