@@ -26,19 +26,22 @@ export const report = (e: unknown) => window.dispatchEvent(new CustomEvent('ccs:
 export const askReason = (title: string) =>
   new Promise<string | null>(resolve => window.dispatchEvent(new CustomEvent('ccs:ask-reason', { detail: { title, resolve } })));
 
-export type Item<T> = T & { _id: string; _version: number };
-const toItem = <T,>(r: any): Item<T> => ({ ...r.data, _id: r.id, _version: r.version });
+export interface Signature { id: string; signer_name: string; meaning: string; signed_at: string; valid: boolean }
+export type Item<T> = T & { _id: string; _version: number; _status: 'draft' | 'approved'; _signatures: Signature[] };
+const toItem = <T,>(r: any): Item<T> => ({ ...r.data, _id: r.id, _version: r.version, _status: r.status, _signatures: r.signatures ?? [] });
 
 /** A saved, audited list on the server (see COLLECTIONS in server/app.ts). Changes and removals ask for a reason. */
 export function useCollection<T extends object>(name: string) {
   const [items, setItems] = useState<Item<T>[]>([]);
-  useEffect(() => { api('GET', `/collections/${name}`).then(rows => setItems(rows.map(toItem<T>)), report); }, [name]);
+  const reload = () => api('GET', `/collections/${name}`).then(rows => setItems(rows.map(toItem<T>)), report);
+  useEffect(() => { reload(); }, [name]);
 
   const add = async (...data: T[]) => {
     try {
       const rows = await api('POST', `/collections/${name}`, { items: data });
-      setItems(prev => [...prev, ...rows.map(toItem<T>)]);
-      return true;
+      const added = rows.map(toItem<T>);
+      setItems(prev => [...prev, ...added]);
+      return added as Item<T>[];
     } catch (e) { report(e); return false; }
   };
   const change = async (it: Item<T>, body: object, title: string) => {
@@ -51,9 +54,9 @@ export function useCollection<T extends object>(name: string) {
     } catch (e) { report(e); return false; }
   };
   const update = (it: Item<T>, data: T) => {
-    const { _id, _version, ...rest } = data as Item<T>;
+    const { _id, _version, _status, _signatures, ...rest } = data as Item<T>;
     return change(it, { data: rest }, 'Reason for this change');
   };
   const retire = (it: Item<T>) => change(it, { retire: true }, 'Reason for removing this item');
-  return [items, { add, update, retire }] as const;
+  return [items, { add, update, retire, reload }] as const;
 }
