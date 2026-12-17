@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS users (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step bigint NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash text PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id),
@@ -100,15 +106,19 @@ END $$;
 -- Writes who/what/when/old/new/reason for every change; user and reason come from the transaction settings.
 CREATE OR REPLACE FUNCTION audit_row() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  o jsonb := CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD) END;
-  n jsonb := CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) END;
+  -- Secrets and counters never go into the audit trail.
+  hidden text[] := ARRAY['password_hash', 'totp_secret', 'totp_last_step', 'failed_logins'];
+  o jsonb := CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD) - hidden END;
+  n jsonb := CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) - hidden END;
   r jsonb := coalesce(n, o);
 BEGIN
-  IF nullif(current_setting('app.user_id', true), '') IS NULL THEN
+  IF o = n THEN RETURN NULL; END IF;
+  -- Only account events (sign-up from the CLI, lockouts) may happen without a signed-in user.
+  IF nullif(current_setting('app.user_id', true), '') IS NULL AND TG_TABLE_NAME <> 'users' THEN
     RAISE EXCEPTION 'audited change without a signed-in user';
   END IF;
   INSERT INTO audit_log (tenant_id, module_id, user_id, user_name, action, table_name, row_id, old_data, new_data, reason, prev_hash, hash)
-  VALUES ((r->>'tenant_id')::uuid, r->>'module_id', current_setting('app.user_id')::uuid, current_setting('app.user_name', true),
+  VALUES ((r->>'tenant_id')::uuid, r->>'module_id', nullif(current_setting('app.user_id', true), '')::uuid, coalesce(nullif(current_setting('app.user_name', true), ''), 'system'),
           TG_OP, TG_TABLE_NAME, (r->>'id')::uuid, o, n, nullif(current_setting('app.reason', true), ''), '', '');
   RETURN NULL;
 END $$;
@@ -121,6 +131,8 @@ DROP TRIGGER IF EXISTS signatures_append_only ON signatures;
 CREATE TRIGGER signatures_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON signatures FOR EACH STATEMENT EXECUTE FUNCTION forbid_change();
 DROP TRIGGER IF EXISTS records_audit ON records;
 CREATE TRIGGER records_audit AFTER INSERT OR UPDATE OR DELETE ON records FOR EACH ROW EXECUTE FUNCTION audit_row();
+DROP TRIGGER IF EXISTS users_audit ON users;
+CREATE TRIGGER users_audit AFTER INSERT OR UPDATE ON users FOR EACH ROW EXECUTE FUNCTION audit_row();
 DROP TRIGGER IF EXISTS signatures_audit ON signatures;
 CREATE TRIGGER signatures_audit AFTER INSERT ON signatures FOR EACH ROW EXECUTE FUNCTION audit_row();
 
@@ -132,12 +144,12 @@ GRANT app_user TO CURRENT_USER;
 GRANT SELECT, INSERT, UPDATE ON records TO app_user;
 GRANT SELECT, INSERT ON signatures, audit_log TO app_user;
 GRANT USAGE ON SEQUENCE audit_log_id_seq TO app_user;
-GRANT SELECT (id, tenant_id, full_name) ON users TO app_user;
+GRANT SELECT, INSERT, UPDATE ON users TO app_user;
 
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['records', 'signatures', 'audit_log'] LOOP
+  FOREACH t IN ARRAY ARRAY['users', 'records', 'signatures', 'audit_log'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
     EXECUTE format($p$CREATE POLICY tenant_isolation ON %I TO app_user

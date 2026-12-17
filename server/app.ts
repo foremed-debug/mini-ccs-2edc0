@@ -1,13 +1,16 @@
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { MODULES } from '../src/modules/registry';
-import { checkPassword, createSession, endSession, sessionUser, type User } from './auth';
+import { checkPassword, createSession, endSession, hashPassword, sessionUser, type User } from './auth';
+import { matchStep, newSecret, otpauthUri } from './totp';
 import { asUser, type Db, type Query } from './db';
 
 const COOKIE = 'ccs_session';
 const MEANINGS = ['Reviewed', 'Approved', 'Verified'];
 const WRITE = ['editor', 'approver', 'admin'];
 const SIGN = ['approver', 'admin'];
+const ROLES = ['viewer', 'editor', 'approver', 'admin'];
+const MIN_PASSWORD = 12;
 const RECORD_HASH = `encode(sha256(convert_to(concat_ws('|', r.id, r.data::text, r.version), 'UTF8')), 'hex')`;
 
 type Env = { Variables: { user: User } };
@@ -33,9 +36,10 @@ export function createApp(db: Db) {
 
   app.post('/auth/login', async c => {
     const b = await body(c);
-    const u = await checkPassword(db, { email: str(b.email, 320) }, str(b.password, 1000));
+    const u = await checkPassword(db, { email: str(b.email, 320) }, str(b.password, 1000), str(b.code, 10));
+    if (u === 'mfa') return c.json({ error: 'Enter the 6-digit code from your authenticator app', mfaRequired: true }, 401);
     if (u === 'locked') return c.json({ error: 'Account locked after repeated failed attempts. Try again in 15 minutes or ask an administrator.' }, 423);
-    if (!u) return c.json({ error: 'Wrong email or password' }, 401);
+    if (!u) return c.json({ error: 'Wrong email, password or code' }, 401);
     setCookie(c, COOKIE, await createSession(db, u.id), {
       httpOnly: true, sameSite: 'Strict', path: '/', secure: new URL(c.req.url).protocol === 'https:',
     });
@@ -54,11 +58,116 @@ export function createApp(db: Db) {
     if (!u) return c.json({ error: 'Signed out' }, 401);
     // JSON-only writes plus SameSite=Strict cookies keep other sites from posting on the user's behalf.
     if (c.req.method !== 'GET' && !c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'JSON required' }, 415);
+    // Until the password is current and two-factor is on, only the setup endpoints work.
+    const path = c.req.path.slice('/api'.length);
+    const allowed = ['/auth/me', '/auth/password', ...(u.setup === 'mfa' ? ['/auth/mfa/setup', '/auth/mfa/enable'] : [])];
+    if (u.setup && !allowed.includes(path)) return c.json({ error: u.setup === 'mfa' ? 'Set up two-factor sign-in first' : 'Change your password first', setup: u.setup }, 403);
     c.set('user', u);
     await next();
   });
 
   app.get('/auth/me', c => c.json({ user: c.get('user') }));
+
+  app.post('/auth/password', async c => {
+    const u = c.get('user');
+    const b = await body(c);
+    const next = str(b.next, 1000);
+    if (next.length < MIN_PASSWORD) return c.json({ error: `The new password needs at least ${MIN_PASSWORD} characters` }, 400);
+    if (next === str(b.current, 1000)) return c.json({ error: 'The new password must differ from the current one' }, 400);
+    const ok = await checkPassword(db, { id: u.id }, str(b.current, 1000));
+    if (ok === 'locked') return c.json({ error: 'Account locked after repeated failed attempts' }, 423);
+    if (!ok) return c.json({ error: 'Current password is wrong' }, 401);
+    const hash = await hashPassword(next);
+    await asUser(db, actor(u), 'Password changed by user', q => q(
+      'UPDATE users SET password_hash = $2, password_changed_at = now(), must_change_password = false WHERE id = $1', [u.id, hash]
+    ));
+    return c.json({ ok: true });
+  });
+
+  app.post('/auth/mfa/setup', async c => {
+    const u = c.get('user');
+    const secret = newSecret();
+    await asUser(db, actor(u), null, q => q('UPDATE users SET totp_secret = $2 WHERE id = $1 AND NOT totp_enabled', [u.id, secret]));
+    return c.json({ secret, uri: otpauthUri(secret, u.email) });
+  });
+
+  app.post('/auth/mfa/enable', async c => {
+    const u = c.get('user');
+    const code = str((await body(c)).code, 10);
+    return asUser(db, actor(u), 'Two-factor sign-in turned on', async q => {
+      const [row] = await q('SELECT totp_secret FROM users WHERE id = $1 AND NOT totp_enabled', [u.id]);
+      const step = row?.totp_secret ? matchStep(row.totp_secret, code) : null;
+      if (step === null) return c.json({ error: 'That code does not match. Check the time on your phone and try again.' }, 400);
+      await q('UPDATE users SET totp_enabled = true, totp_last_step = $2 WHERE id = $1', [u.id, step]);
+      return c.json({ ok: true });
+    });
+  });
+
+  const adminOnly = (u: User) => u.role === 'admin';
+  const USER_COLS = 'id, email, full_name, role, active, totp_enabled, must_change_password, password_changed_at, locked_until, created_at';
+
+  app.get('/admin/users', async c => {
+    const u = c.get('user');
+    if (!adminOnly(u)) return c.json({ error: 'Administrators only' }, 403);
+    return c.json(await asUser(db, actor(u), null, q => q(`SELECT ${USER_COLS} FROM users ORDER BY full_name`)));
+  });
+
+  app.post('/admin/users', async c => {
+    const u = c.get('user');
+    if (!adminOnly(u)) return c.json({ error: 'Administrators only' }, 403);
+    const b = await body(c);
+    const email = str(b.email, 320).toLowerCase(), name = str(b.full_name, 200), role = str(b.role), pw = str(b.password, 1000);
+    if (!/^[^@\s]+@[^@\s]+$/.test(email) || !name || !ROLES.includes(role)) return c.json({ error: 'Email, name and role are required' }, 400);
+    if (pw.length < MIN_PASSWORD) return c.json({ error: `The first password needs at least ${MIN_PASSWORD} characters` }, 400);
+    const hash = await hashPassword(pw);
+    const exists = await db.tx(q => q('SELECT 1 FROM users WHERE lower(email) = $1', [email]));
+    if (exists.length) return c.json({ error: 'A user with that email already exists' }, 409);
+    const [row] = await asUser(db, actor(u), str(b.reason, 500) || 'New user', q => q(
+      `INSERT INTO users (tenant_id, email, full_name, role, password_hash, must_change_password) VALUES ($1, $2, $3, $4, $5, true) RETURNING ${USER_COLS}`,
+      [u.tenant_id, email, name, role, hash]
+    ));
+    return c.json(row, 201);
+  });
+
+  // Every change here needs a reason, and admins cannot lock themselves out.
+  app.patch('/admin/users/:id', async c => {
+    const u = c.get('user');
+    if (!adminOnly(u)) return c.json({ error: 'Administrators only' }, 403);
+    const id = c.req.param('id');
+    const b = await body(c);
+    const reason = str(b.reason, 500);
+    if (!reason) return c.json({ error: 'A reason is required' }, 400);
+    const sets: string[] = [];
+    const params: unknown[] = [id];
+    const set = (col: string, v: unknown) => { params.push(v); sets.push(`${col} = $${params.length}`); };
+    if (b.role !== undefined) {
+      if (!ROLES.includes(str(b.role))) return c.json({ error: 'Unknown role' }, 400);
+      set('role', str(b.role));
+    }
+    if (b.active !== undefined) set('active', b.active === true);
+    if (id === u.id && (sets.length)) return c.json({ error: 'You cannot change your own role or deactivate yourself' }, 403);
+    if (b.unlock) { sets.push('locked_until = NULL', 'failed_logins = 0'); }
+    if (b.resetMfa) sets.push('totp_enabled = false', 'totp_secret = NULL');
+    if (b.password !== undefined) {
+      const pw = str(b.password, 1000);
+      if (pw.length < MIN_PASSWORD) return c.json({ error: `The temporary password needs at least ${MIN_PASSWORD} characters` }, 400);
+      set('password_hash', await hashPassword(pw));
+      sets.push('must_change_password = true', 'password_changed_at = now()');
+    }
+    if (!sets.length) return c.json({ error: 'Nothing to change' }, 400);
+    const [row] = await asUser(db, actor(u), reason, q => q(`UPDATE users SET ${sets.join(', ')} WHERE id = $1 RETURNING ${USER_COLS}`, params));
+    if (!row) return c.json({ error: 'User not found' }, 404);
+    if (b.active === false || b.password !== undefined || b.resetMfa) await db.tx(q => q('DELETE FROM sessions WHERE user_id = $1', [id]));
+    return c.json(row);
+  });
+
+  app.get('/admin/audit', async c => {
+    const u = c.get('user');
+    if (!adminOnly(u)) return c.json({ error: 'Administrators only' }, 403);
+    return c.json(await asUser(db, actor(u), null, q => q(
+      `SELECT id, at, user_name, action, old_data, new_data, reason FROM audit_log WHERE table_name = 'users' ORDER BY id DESC LIMIT 500`
+    )));
+  });
 
   const moduleOr404 = (id: string) => MODULES.find(m => m.id === id);
 

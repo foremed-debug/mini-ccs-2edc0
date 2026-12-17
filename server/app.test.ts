@@ -1,23 +1,39 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app';
 import { openDb, type Db } from './db';
 import { addUser } from './users';
+import { totp } from './totp';
 
 const PW = 'correct horse battery';
 let db: Db;
 let app: ReturnType<typeof createApp>;
 
-async function login(email: string, password = PW) {
-  const res = await app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
+const secrets: Record<string, string> = {};
+// Each sign-in moves the clock one 30 s step on, so authenticator codes are never replays.
+const code = (email: string) => {
+  vi.setSystemTime(Date.now() + 30_000);
+  return totp(secrets[email], Math.floor(Date.now() / 30000));
+};
+
+/** Signs in, enrolling two-factor the first time, unless `raw` asks for the bare response. */
+async function login(email: string, password = PW, opts: { code?: string; raw?: boolean } = {}) {
+  const post = (code?: string) => app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, code }) });
+  let res = await post(opts.code ?? (secrets[email] ? code(email) : undefined));
   const cookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
   const call = async (method: string, path: string, body?: unknown) => {
     const r = await app.request(`/api${path}`, { method, headers: { cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, json: await r.json() as any };
   };
-  return { status: res.status, call };
+  const json = res.status === 200 ? await res.json() as any : null;
+  if (!opts.raw && json?.user.setup === 'mfa') {
+    secrets[email] = (await call('POST', '/auth/mfa/setup')).json.secret;
+    expect((await call('POST', '/auth/mfa/enable', { code: code(email) })).status).toBe(200);
+  }
+  return { status: res.status, user: json?.user, call };
 }
 
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   db = await openDb('');
   app = createApp(db);
   await addUser(db, { tenant: 'Acme', email: 'ed@acme.test', name: 'Ed Editor', role: 'editor', password: PW });
@@ -76,9 +92,61 @@ describe('API', () => {
 
   it('locks the account after 5 wrong passwords', async () => {
     await addUser(db, { tenant: 'Acme', email: 'lock@acme.test', name: 'Lee Lock', role: 'editor', password: PW });
-    for (let i = 0; i < 4; i++) expect((await login('lock@acme.test', 'nope')).status).toBe(401);
-    expect((await login('lock@acme.test', 'nope')).status).toBe(423);
-    expect((await login('lock@acme.test')).status).toBe(423);
+    for (let i = 0; i < 4; i++) expect((await login('lock@acme.test', 'nope', { raw: true })).status).toBe(401);
+    expect((await login('lock@acme.test', 'nope', { raw: true })).status).toBe(423);
+    expect((await login('lock@acme.test', PW, { raw: true })).status).toBe(423);
+  });
+});
+
+describe('two-factor, passwords and user admin', () => {
+  it('blocks data until two-factor is on, then needs a fresh code at every sign-in', async () => {
+    await addUser(db, { tenant: 'Acme', email: 'mfa@acme.test', name: 'Mo Factor', role: 'editor', password: PW });
+    const first = await login('mfa@acme.test', PW, { raw: true });
+    expect(first.user.setup).toBe('mfa');
+    expect((await first.call('GET', '/modules/governance')).status).toBe(403);
+    await login('mfa@acme.test'); // enrols
+    const noCode = await login('mfa@acme.test', PW, { raw: true, code: '' });
+    expect(noCode.status).toBe(401);
+    const good = code('mfa@acme.test');
+    expect((await login('mfa@acme.test', PW, { raw: true, code: good })).status).toBe(200);
+    expect((await login('mfa@acme.test', PW, { raw: true, code: good })).status).toBe(401); // replayed code
+    expect((await login('mfa@acme.test')).user.setup).toBeNull();
+  });
+
+  it('admin adds a user who must change the temporary password; everything is audited without secrets', async () => {
+    await addUser(db, { tenant: 'Acme', email: 'admin@acme.test', name: 'Ada Admin', role: 'admin', password: PW });
+    const admin = await login('admin@acme.test');
+    const ed = await login('ed@acme.test');
+    expect((await ed.call('GET', '/admin/users')).status).toBe(403);
+
+    const created = await admin.call('POST', '/admin/users', { email: 'new@acme.test', full_name: 'Nia New', role: 'viewer', password: 'temporary-pass-1' });
+    expect(created.status).toBe(201);
+    expect((await admin.call('GET', '/admin/users')).json.map((u: any) => u.email)).not.toContain('x@other.test');
+
+    const fresh = await login('new@acme.test', 'temporary-pass-1', { raw: true });
+    expect(fresh.user.setup).toBe('password');
+    expect((await fresh.call('GET', '/modules/governance')).status).toBe(403);
+    expect((await fresh.call('POST', '/auth/password', { current: 'temporary-pass-1', next: 'short' })).status).toBe(400);
+    expect((await fresh.call('POST', '/auth/password', { current: 'temporary-pass-1', next: 'my own long password' })).status).toBe(200);
+    expect((await login('new@acme.test', 'my own long password', { raw: true })).user.setup).toBe('mfa');
+
+    expect((await admin.call('PATCH', `/admin/users/${created.json.id}`, { role: 'editor' })).status).toBe(400);
+    const promoted = await admin.call('PATCH', `/admin/users/${created.json.id}`, { role: 'editor', reason: 'Joined QC' });
+    expect(promoted.json.role).toBe('editor');
+    const me = (await admin.call('GET', '/auth/me')).json.user;
+    expect((await admin.call('PATCH', `/admin/users/${me.id}`, { active: false, reason: 'x' })).status).toBe(403);
+    const other = (await login('x@other.test')).user;
+    expect((await admin.call('PATCH', `/admin/users/${other.id}`, { role: 'viewer', reason: 'x' })).status).toBe(404);
+
+    const audit = (await admin.call('GET', '/admin/audit')).json;
+    expect(audit[0]).toMatchObject({ user_name: 'Ada Admin', reason: 'Joined QC' });
+    expect(audit[0].old_data.role).toBe('viewer');
+    expect(JSON.stringify(audit)).not.toMatch(/password_hash|totp_secret/);
+  });
+
+  it('asks for a new password after 90 days', async () => {
+    await db.tx(q => q(`UPDATE users SET password_changed_at = now() - interval '91 days' WHERE email = 'ed@acme.test'`));
+    expect((await login('ed@acme.test', PW, { raw: true })).user.setup).toBe('password');
   });
 });
 
