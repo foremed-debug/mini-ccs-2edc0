@@ -16,13 +16,26 @@ Open **PowerShell** (Start menu, type "PowerShell") and paste these lines one at
 cd "C:\Claude projects"
 git clone https://github.com/foremed-debug/mini-ccs-2edc0.git
 cd mini-ccs-2edc0
-git checkout claude/ccs-remaining-units
+git checkout claude/project-thread-qrxf5h
 npm install
 npm run demo:seed
 npm run dev
 ```
 
 Then open http://localhost:5173 in your browser. Leave the PowerShell window open while you test; press `Ctrl+C` in it to stop the app.
+
+**Already cloned an earlier version?** Stop the app with `Ctrl+C`, then run:
+
+```powershell
+cd "C:\Claude projects\mini-ccs-2edc0"
+git fetch
+git checkout claude/project-thread-qrxf5h
+git pull
+npm install
+npm run dev
+```
+
+Your demo users and any data you entered are kept. The new checklists start at 0%.
 
 Next time, only run:
 
