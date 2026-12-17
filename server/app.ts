@@ -1,7 +1,10 @@
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { MODULES } from '../src/modules/registry';
-import { COMPUTE } from '../src/entry/compute';
+import { COMPUTE as ENTRY_COMPUTE } from '../src/entry/compute';
+import { CCS_COMPUTE } from '../src/ccs/compute';
+import { CHECKLISTS } from '../src/modules/assessments';
+import { buildSummary, documentPdf, ectdPackage, loadDocument } from './ccs';
 import { checkPassword, createSession, endSession, hashPassword, sessionUser, type User } from './auth';
 import { matchStep, newSecret, otpauthUri } from './totp';
 import { asUser, type Db, type Query } from './db';
@@ -12,6 +15,7 @@ const WRITE = ['editor', 'approver', 'admin'];
 const SIGN = ['approver', 'admin'];
 const ROLES = ['viewer', 'editor', 'approver', 'admin'];
 const MIN_PASSWORD = 12;
+const COMPUTE = { ...ENTRY_COMPUTE, ...CCS_COMPUTE };
 export const COLLECTIONS = ['hvac-readings', 'equipment', 'change-controls', 'capas', ...Object.keys(COMPUTE)];
 const RECORD_HASH = `encode(sha256(convert_to(concat_ws('|', r.id, r.data::text, r.version), 'UTF8')), 'hex')`;
 
@@ -179,9 +183,10 @@ export function createApp(db: Db) {
     q(`SELECT id, record_id, signer_name, meaning, record_hash, signed_at FROM signatures WHERE module_id = $1 ORDER BY signed_at`, [moduleId]),
   ]);
 
+  // Modules have requirements and records; the REV16 pages' assessments have requirements only.
   app.get('/modules/:id', async c => {
     const id = c.req.param('id');
-    if (!moduleOr404(id)) return c.json({ error: 'Unknown module' }, 404);
+    if (!CHECKLISTS[id]) return c.json({ error: 'Unknown module' }, 404);
     const [rows, sigs] = await asUser(db, actor(c.get('user')), null, q => loadModule(q, id));
     return c.json({
       requirements: rows.filter(r => r.key !== null).map(({ hash, ...r }) => r),
@@ -194,7 +199,8 @@ export function createApp(db: Db) {
 
   app.put('/modules/:id/requirements/:key', async c => {
     const u = c.get('user');
-    const m = moduleOr404(c.req.param('id'));
+    const id = c.req.param('id');
+    const m = CHECKLISTS[id] ? { id, ...CHECKLISTS[id] } : null;
     const key = c.req.param('key');
     if (!m) return c.json({ error: 'Unknown module' }, 404);
     if (!WRITE.includes(u.role)) return c.json({ error: 'Your role cannot change data' }, 403);
@@ -275,9 +281,14 @@ export function createApp(db: Db) {
   app.get('/collections/:name', async c => {
     const name = collection(c);
     if (!name) return c.json({ error: 'Unknown list' }, 404);
-    return c.json(await asUser(db, actor(c.get('user')), null, q => q(
-      `SELECT ${ITEM_COLS} FROM records WHERE module_id = $1 AND kind = 'record' AND status <> 'retired' ORDER BY created_at`, [name]
-    )));
+    const [rows, sigs] = await asUser(db, actor(c.get('user')), null, q => Promise.all([
+      q(`SELECT r.id, r.data, r.version, r.status, ${RECORD_HASH} AS hash FROM records r WHERE r.module_id = $1 AND r.kind = 'record' AND r.status <> 'retired' ORDER BY r.created_at`, [name]),
+      q(`SELECT id, record_id, signer_name, meaning, record_hash, signed_at FROM signatures WHERE module_id = $1 ORDER BY signed_at`, [name]),
+    ]));
+    return c.json(rows.map(({ hash, ...r }) => ({
+      ...r,
+      signatures: sigs.filter(s => s.record_id === r.id).map(({ record_hash, ...s }) => ({ ...s, valid: record_hash === hash })),
+    })));
   });
 
   app.post('/collections/:name', async c => {
@@ -289,6 +300,10 @@ export function createApp(db: Db) {
     const items = (Array.isArray(b.items) ? b.items.map(item) : [item(b.data)]).map(x => derive(name, x));
     if (!items.length || items.length > 500 || items.some(x => !x)) return c.json({ error: 'Send 1 to 500 items, each an object under 64 KB with valid values' }, 400);
     const rows = await asUser(db, actor(u), str(b.reason, 500) || null, async q => {
+      if (name === 'ccs-documents') {
+        const [{ max }] = await q(`SELECT coalesce(max((data->>'version')::int), 0) AS max FROM records WHERE module_id = 'ccs-documents' AND status <> 'retired'`);
+        if (items.length !== 1 || (items[0] as any).version !== max + 1) return null;
+      }
       const out = [];
       for (const d of items) out.push(...await q(
         `INSERT INTO records (tenant_id, module_id, kind, data, created_by, updated_by) VALUES ($1, $2, 'record', $3, $4, $4) RETURNING ${ITEM_COLS}`,
@@ -296,7 +311,8 @@ export function createApp(db: Db) {
       ));
       return out;
     });
-    return c.json(rows, 201);
+    if (!rows) return c.json({ error: 'A new CCS document version must be the next number after the last one' }, 409);
+    return c.json(rows.map(r => ({ ...r, signatures: [] })), 201);
   });
 
   app.put('/collections/:name/:id', async c => {
@@ -311,26 +327,52 @@ export function createApp(db: Db) {
     if (!reason) return c.json({ error: 'A reason is required to change saved data' }, 400);
     if (!retire && !data) return c.json({ error: 'Item must be an object under 64 KB with valid values' }, 400);
     return asUser(db, actor(u), reason, async q => {
-      const [cur] = await q(`SELECT version, status FROM records WHERE id = $1 AND module_id = $2 FOR UPDATE`, [c.req.param('id'), name]);
+      const [cur] = await q(`SELECT version, status, data FROM records WHERE id = $1 AND module_id = $2 FOR UPDATE`, [c.req.param('id'), name]);
       if (!cur || cur.status === 'retired') return c.json({ error: 'Item not found' }, 404);
       if (cur.status === 'approved') return c.json({ error: 'Approved items are locked' }, 409);
       if (cur.version !== b.version) return c.json({ error: 'Someone else changed this item. Reload and try again.' }, 409);
+      if (data && name === 'ccs-documents' && (data as any).version !== cur.data.version) return c.json({ error: 'A document keeps its version number. Start a new version instead.' }, 400);
       const [row] = await q(
         `UPDATE records SET ${retire ? "status = 'retired'" : 'data = $3'}, version = version + 1, updated_by = $2, updated_at = now() WHERE id = $1 RETURNING ${ITEM_COLS}`,
         retire ? [c.req.param('id'), u.id] : [c.req.param('id'), u.id, data]
       );
-      return c.json(row);
+      return c.json({ ...row, signatures: [] });
     });
   });
 
   app.get('/modules/:id/audit', async c => {
     const id = c.req.param('id');
-    if (!moduleOr404(id) && !COLLECTIONS.includes(id)) return c.json({ error: 'Unknown module' }, 404);
+    if (!CHECKLISTS[id] && !COLLECTIONS.includes(id)) return c.json({ error: 'Unknown module' }, 404);
     const rows = await asUser(db, actor(c.get('user')), null, q => q(
       `SELECT id, at, user_name, action, table_name, row_id, old_data, new_data, reason, hash FROM audit_log WHERE module_id = $1 ORDER BY id DESC LIMIT 1000`, [id]
     ));
     return c.json(rows);
   });
+
+  /** Completion of every unit and the CCS status counts, from saved data only. */
+  app.get('/summary', async c => c.json(await asUser(db, actor(c.get('user')), null, buildSummary)));
+
+  const sendFile = (data: Buffer, type: string, name: string) => new Response(new Uint8Array(data), {
+    headers: { 'content-type': type, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' },
+  });
+
+  app.get('/ccs-documents/:id/pdf', async c => asUser(db, actor(c.get('user')), null, async q => {
+    const d = await loadDocument(q, c.req.param('id'));
+    if (!d) return c.json({ error: 'Document not found' }, 404);
+    const { full } = await documentPdf(q, d);
+    return sendFile(full, 'application/pdf', `ccs-v${d.version}${d.status === 'approved' ? '' : '-draft'}.pdf`);
+  }));
+
+  // Only an approved, current version can go into a submission.
+  app.get('/ccs-documents/:id/ectd', async c => asUser(db, actor(c.get('user')), null, async q => {
+    const d = await loadDocument(q, c.req.param('id'));
+    if (!d) return c.json({ error: 'Document not found' }, 404);
+    if (d.status !== 'approved' || d.superseded) return c.json({ error: 'Only the current approved version can be exported' }, 409);
+    if (!d.data.product || !d.data.dosageForm || !d.data.manufacturer) return c.json({ error: 'Product, dosage form and manufacturer are needed for the eCTD folder names' }, 400);
+    const sequence = c.req.query('sequence') ?? '0000';
+    if (!/^\d{4}$/.test(sequence)) return c.json({ error: 'The sequence number has four digits, for example 0001' }, 400);
+    return sendFile(await ectdPackage(q, d, sequence), 'application/zip', `ccs-v${d.version}-ectd-${sequence}.zip`);
+  }));
 
   /** Recomputes the tenant's hash chain; any edited, inserted or removed entry breaks it. */
   app.get('/audit/verify', async c => {

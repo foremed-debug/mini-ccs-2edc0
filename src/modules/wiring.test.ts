@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { MODULES, MODULES_BY_TITLE } from './registry';
 
-const BUILT = ['Environmental Monitoring', 'HVAC Telemetry', 'Foundation Elements', 'Validation of Controls'];
+const BUILT = ['Environmental Monitoring', 'HVAC Telemetry', 'Foundation Elements', 'Validation of Controls', 'Facility / Utility / Equipment Qualification', 'CCS Audit & eCTD'];
 const src = readFileSync(new URL('../CCSeCTDDashboard.tsx', import.meta.url), 'utf8');
 
 it('every tile on the main page opens a dashboard that exists', () => {

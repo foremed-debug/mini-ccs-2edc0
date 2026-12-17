@@ -16,7 +16,7 @@ Open **PowerShell** (Start menu, type "PowerShell") and paste these lines one at
 cd "C:\Claude projects"
 git clone https://github.com/foremed-debug/mini-ccs-2edc0.git
 cd mini-ccs-2edc0
-git checkout claude/project-thread-rzlioz
+git checkout claude/ccs-remaining-units
 npm install
 npm run demo:seed
 npm run dev
@@ -74,6 +74,18 @@ The first time each user signs in, the app shows a QR code. Scan it with the aut
 - [ ] Foundation Elements: enter a training record or a QRM risk (RPN is calculated).
 - [ ] HVAC Telemetry: add a reading; it appears in trending and SPC. Equipment qualification, change control and CAPA pages also save and have an audit trail button.
 
+**Main page completion**
+- [ ] On a fresh database every tile shows 0%.
+- [ ] Open HVAC Telemetry, expand "HVAC Telemetry: CCS requirements" at the top, set two lines to Compliant and save. Back on the main page the Utility Monitoring tile and the Monitoring of Controls overall have gone up.
+- [ ] Change a saved line: it asks for a reason, and "Checklist audit trail" lists the change.
+
+**CCS audit, document and eCTD (the card under the page title)**
+- [ ] Audits: as the editor, add an audit and score some elements 0–3. The score and the weak elements are worked out on save. As the approver, sign it Approved: it is locked.
+- [ ] Findings & CAPAs: add a Critical finding with "Open a corrective action" ticked. The CAPA appears on Validation of Controls, CAPAs tab, and the Status tab counts the open finding.
+- [ ] CCS document: start version 1, write text for a few elements, fill in product, dosage form and manufacturer, save, and download the PDF (marked Draft).
+- [ ] As the approver, sign version 1 Approved. The PDF now shows the signature. Start version 2: version 1 shows as Superseded once version 2 is approved.
+- [ ] eCTD export: download the package for the current approved version and open the zip: `index.xml`, `index-md5.txt` and two PDFs under `m3/`.
+
 **User management (admin@demo.test)**
 - [ ] Open Users, add a user with a temporary password (a reason is required). Sign in as that user: it must change the password first, then set up two-factor.
 - [ ] Change a role, deactivate or unlock a user, and look at the User audit trail.
@@ -81,5 +93,5 @@ The first time each user signs in, the app shows a QR code. Scan it with the aut
 ## Known gaps
 
 - Alert and action limits are defaults, not your site's validated limits.
-- The completion percentages on the main page tiles are fixed values.
+- The eCTD package covers Module 3 only; your publishing tool adds Module 1 and validates it.
 - Qualification trend and schedule charts are still empty.

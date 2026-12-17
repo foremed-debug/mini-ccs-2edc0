@@ -8,6 +8,8 @@ import EntryPanel from './entry/EntryPanel';
 import { buildFoundation, EM_LIMITS } from './entry/compute';
 import { EM_FORMS, FOUNDATION_FORMS } from './entry/forms';
 import { MODULES_BY_TITLE } from './modules/registry';
+import { AssessmentPanel } from './modules/RequirementsChecklist';
+import CcsWorkspace, { useSummary } from './ccs/CcsWorkspace';
 
 // ==================== UTILITY FUNCTIONS ====================
 const COLORS = {
@@ -7418,6 +7420,8 @@ const ValidationOfControlsDashboard = ({ onNavigate }) => {
 const CCSeCTDDashboard = () => {
   const [activeView, setActiveView] = useState('main');
   const [activeDashboard, setActiveDashboard] = useState(null);
+  // Reloaded each time the main page is shown, so tiles reflect checklists saved on sub-pages.
+  const summary = useSummary(activeView === 'main');
 
   const navigateToDashboard = (dashboardName) => {
     setActiveDashboard(dashboardName);
@@ -7447,57 +7451,33 @@ const CCSeCTDDashboard = () => {
   };
 
   const MainDashboard = () => {
-    const completionData = {
-      governance: { percentage: 85, color: 'bg-blue-500' },
-      monitoring: {
-        overall: 83,
-        personnel: 92,
-        inProcess: 88,
-        material: 80,
-        environmental: 94,
-        utility: 68,
-        pest: 78
-      },
-      validation: {
-        overall: 88,
-        personnelQual: 89,
-        processQual: 85,
-        analyticalQual: 91,
-        facilityQual: 87
-      },
-      contamination: {
-        overall: 87,
-        personnelTraining: 93,
-        processDesign: 86,
-        vendorMaterial: 84,
-        equipmentDesign: 88,
-        facilityDesign: 90
-      },
-      foundation: {
-        overall: 86,
-        personnelAwareness: 87,
-        qualityRisk: 92,
-        scientificKnowledge: 91
-      }
+    // Each tile is the share of its CCS requirements marked met, from saved checklists (src/ccs/summary.ts).
+    const completionData = summary?.tiles ?? {
+      governance: { percentage: 0 },
+      monitoring: { overall: 0, personnel: 0, inProcess: 0, material: 0, environmental: 0, utility: 0, pest: 0 },
+      validation: { overall: 0, personnelQual: 0, processQual: 0, analyticalQual: 0, facilityQual: 0 },
+      contamination: { overall: 0, personnelTraining: 0, processDesign: 0, vendorMaterial: 0, equipmentDesign: 0, facilityDesign: 0 },
+      foundation: { overall: 0, personnelAwareness: 0, qualityRisk: 0, scientificKnowledge: 0 },
     };
-    
+    const m = completionData.monitoring, v = completionData.validation, cc = completionData.contamination, f = completionData.foundation;
+
     const monitoringItems = [
       { 
         name: 'Personnel Monitoring', 
-        percentage: 92, 
+        percentage: m.personnel, 
         icon: Users, 
         onClick: () => navigateToEnvironmentalMonitoringTab('personnel')
       },
-      { name: 'In-process Monitoring', percentage: 88, icon: Activity, onClick: () => navigateToDashboard('In-process Monitoring') },
-      { name: 'Material Monitoring', percentage: 80, icon: Droplets, onClick: () => navigateToDashboard('Material Monitoring') },
+      { name: 'In-process Monitoring', percentage: m.inProcess, icon: Activity, onClick: () => navigateToDashboard('In-process Monitoring') },
+      { name: 'Material Monitoring', percentage: m.material, icon: Droplets, onClick: () => navigateToDashboard('Material Monitoring') },
       { 
         name: 'Environmental Monitoring', 
-        percentage: 94, 
+        percentage: m.environmental, 
         icon: Eye, 
         onClick: () => navigateToDashboard('Environmental Monitoring')
       },
-      { name: 'Utility Monitoring', percentage: 68, icon: Wind, onClick: null, hasSubItems: true },
-      { name: 'Pest Controls', percentage: 78, icon: Shield, onClick: () => navigateToDashboard('Pest Controls') }
+      { name: 'Utility Monitoring', percentage: m.utility, icon: Wind, onClick: null, hasSubItems: true },
+      { name: 'Pest Controls', percentage: m.pest, icon: Shield, onClick: () => navigateToDashboard('Pest Controls') }
     ];
 
     const utilitySubItems = [
@@ -7511,24 +7491,24 @@ const CCSeCTDDashboard = () => {
     ];
 
     const validationItems = [
-      { name: 'Personnel Qual. & Requalification', percentage: 89, target: 'Personnel Qualification & Requalification' },
-      { name: 'Process Qual. & Lifecycle', percentage: 85, target: 'Process Qualification & Lifecycle' },
-      { name: 'Analytical Method Qual. & Lifecycle', percentage: 91, target: 'Analytical Method Qualification & Lifecycle' },
-      { name: 'Facility / Utility / Equip. Qual. & Requalification', percentage: 87 }
+      { name: 'Personnel Qual. & Requalification', percentage: v.personnelQual, target: 'Personnel Qualification & Requalification' },
+      { name: 'Process Qual. & Lifecycle', percentage: v.processQual, target: 'Process Qualification & Lifecycle' },
+      { name: 'Analytical Method Qual. & Lifecycle', percentage: v.analyticalQual, target: 'Analytical Method Qualification & Lifecycle' },
+      { name: 'Facility / Utility / Equip. Qual. & Requalification', percentage: v.facilityQual, target: 'Facility / Utility / Equipment Qualification' }
     ];
 
     const contaminationItems = [
-      { name: 'Personnel Training, Hygiene, & Gowning', percentage: 93, target: 'Personnel Training, Hygiene & Gowning' },
-      { name: 'Process Design', percentage: 86, target: 'Process Design' },
-      { name: 'Vendor, Material, Consumable, Containers', percentage: 84, target: 'Vendor, Material, Consumable, Containers' },
-      { name: 'Equipment Design, Cleaning, Sanitization', percentage: 88, target: 'Equipment Design, Cleaning, Sanitization' },
-      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: 90, target: 'Facility & Utility Design, Cleaning, Sanitization' }
+      { name: 'Personnel Training, Hygiene, & Gowning', percentage: cc.personnelTraining, target: 'Personnel Training, Hygiene & Gowning' },
+      { name: 'Process Design', percentage: cc.processDesign, target: 'Process Design' },
+      { name: 'Vendor, Material, Consumable, Containers', percentage: cc.vendorMaterial, target: 'Vendor, Material, Consumable, Containers' },
+      { name: 'Equipment Design, Cleaning, Sanitization', percentage: cc.equipmentDesign, target: 'Equipment Design, Cleaning, Sanitization' },
+      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: cc.facilityDesign, target: 'Facility & Utility Design, Cleaning, Sanitization' }
     ];
 
     const foundationItems = [
-      { name: 'Personnel Awareness / Quality Culture', percentage: 87, onClick: () => navigateToDashboard('Foundation Elements') },
-      { name: 'Quality Risk Management', percentage: 92, onClick: () => navigateToDashboard('Foundation Elements') },
-      { name: 'Scientific Knowledge', percentage: 91, onClick: () => navigateToDashboard('Foundation Elements') }
+      { name: 'Personnel Awareness / Quality Culture', percentage: f.personnelAwareness, onClick: () => navigateToDashboard('Foundation Elements') },
+      { name: 'Quality Risk Management', percentage: f.qualityRisk, onClick: () => navigateToDashboard('Foundation Elements') },
+      { name: 'Scientific Knowledge', percentage: f.scientificKnowledge, onClick: () => navigateToDashboard('Foundation Elements') }
     ];
 
     return (
@@ -7536,6 +7516,35 @@ const CCSeCTDDashboard = () => {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900">CSS-eCTD Framework</h1>
           <p className="text-sm text-gray-600 mt-2">Contamination Control Strategy - enhanced Common Technical Document</p>
+        </div>
+
+        <div
+          className="bg-white border-2 border-gray-800 rounded-xl p-5 shadow cursor-pointer hover:shadow-lg transition-all"
+          onClick={() => navigateToDashboard('CCS Audit & eCTD')}
+        >
+          <div className="flex items-center justify-between gap-6">
+            <div className="flex items-center gap-3">
+              <ClipboardCheck className="w-8 h-8 text-gray-800" />
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">CCS audit, document and eCTD</h2>
+                <p className="text-sm text-gray-600">Gap heatmap, Annex 1 §2.5 audits, findings and CAPAs, the approved CCS document and its Module 3 export</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-4 text-center shrink-0">
+              {[
+                ['Open findings', summary ? summary.findings.open : '…', summary?.findings.critical],
+                ['Open CAPAs', summary ? summary.capas.open : '…', summary?.capas.overdue],
+                ['Last audit', summary?.audits.latest ? `${summary.audits.latest.scorePct}%` : '—', 0],
+                ['CCS version', summary?.document.current ? `v${summary.document.current.version}` : 'None', 0],
+              ].map(([label, value, bad]) => (
+                <div key={label as string}>
+                  <p className={`text-2xl font-bold ${bad ? 'text-red-600' : 'text-gray-900'}`}>{value}</p>
+                  <p className="text-xs text-gray-500">{label}</p>
+                </div>
+              ))}
+            </div>
+            <ChevronRight className="w-5 h-5 text-gray-500" />
+          </div>
         </div>
 
         <div
@@ -7914,14 +7923,33 @@ const CCSeCTDDashboard = () => {
       <div className="max-w-7xl mx-auto px-6 py-8">
         {activeView === 'main' && <MainDashboard />}
         {activeView === 'subdashboard' && activeDashboard === 'Environmental Monitoring' && (
-          <EnvironmentalMonitoringDashboard />
+          <>
+            <AssessmentPanel unitId="environmental" />
+            <AssessmentPanel unitId="personnel-monitoring" />
+            <EnvironmentalMonitoringDashboard />
+          </>
         )}
         {activeView === 'subdashboard' && activeDashboard === 'HVAC Telemetry' && (
-          <HVACDashboard />
+          <>
+            <AssessmentPanel unitId="hvac" />
+            <HVACDashboard />
+          </>
         )}
         {activeView === 'subdashboard' && activeDashboard === 'Foundation Elements' && (
-          <FoundationElementsDashboard />
+          <>
+            <AssessmentPanel unitId="quality-culture" />
+            <AssessmentPanel unitId="qrm" />
+            <AssessmentPanel unitId="scientific-knowledge" />
+            <FoundationElementsDashboard />
+          </>
         )}
+        {activeView === 'subdashboard' && activeDashboard === 'Facility / Utility / Equipment Qualification' && (
+          <>
+            <AssessmentPanel unitId="facility-qual" />
+            <QualificationValidationDashboard />
+          </>
+        )}
+        {activeView === 'subdashboard' && activeDashboard === 'CCS Audit & eCTD' && <CcsWorkspace />}
         {activeView === 'subdashboard' && MODULES_BY_TITLE[activeDashboard] && (
           <ControlModule key={activeDashboard} module={MODULES_BY_TITLE[activeDashboard]} />
         )}
