@@ -1,4 +1,4 @@
-import { SCHEMA } from './schema';
+import { SCHEMA } from './schema.js';
 
 export type Row = Record<string, any>;
 export type Query = (sql: string, params?: unknown[]) => Promise<Row[]>;

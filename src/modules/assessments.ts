@@ -1,4 +1,4 @@
-import { MODULES, type Requirement } from './registry';
+import { MODULES, type Requirement } from './registry.js';
 
 /**
  * Requirement checklists for the pages carried over from REV16, which have their own data screens

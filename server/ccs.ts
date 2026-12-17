@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { ELEMENTS } from '../src/ccs/elements';
-import { unitStatus, tilePercentages, type UnitStatus } from '../src/ccs/summary';
-import { CHECKLISTS } from '../src/modules/assessments';
-import type { Query, Row } from './db';
-import { renderPdf, type Block } from './pdf';
-import { zip } from './zip';
+import { ELEMENTS } from '../src/ccs/elements.js';
+import { unitStatus, tilePercentages, type UnitStatus } from '../src/ccs/summary.js';
+import { CHECKLISTS } from '../src/modules/assessments.js';
+import type { Query, Row } from './db.js';
+import { renderPdf, type Block } from './pdf.js';
+import { zip } from './zip.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const utc = (t: string | Date) => new Date(t).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';

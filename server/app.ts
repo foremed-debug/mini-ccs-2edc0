@@ -1,14 +1,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { MODULES } from '../src/modules/registry';
-import { COMPUTE as ENTRY_COMPUTE } from '../src/entry/compute';
-import { CCS_COMPUTE } from '../src/ccs/compute';
-import { CHECKLISTS } from '../src/modules/assessments';
-import { buildSummary, documentPdf, ectdPackage, loadDocument } from './ccs';
-import { checkPassword, createSession, endSession, hashPassword, sessionUser, type User } from './auth';
-import { matchStep, newSecret, otpauthUri } from './totp';
-import { asUser, type Db, type Query } from './db';
+import { MODULES } from '../src/modules/registry.js';
+import { COMPUTE as ENTRY_COMPUTE } from '../src/entry/compute.js';
+import { CCS_COMPUTE } from '../src/ccs/compute.js';
+import { CHECKLISTS } from '../src/modules/assessments.js';
+import { buildSummary, documentPdf, ectdPackage, loadDocument } from './ccs.js';
+import { checkPassword, createSession, endSession, hashPassword, sessionUser, type User } from './auth.js';
+import { matchStep, newSecret, otpauthUri } from './totp.js';
+import { asUser, type Db, type Query } from './db.js';
 
 const COOKIE = 'ccs_session';
 const MEANINGS = ['Reviewed', 'Approved', 'Verified'];

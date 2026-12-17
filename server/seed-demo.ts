@@ -2,9 +2,9 @@
 // Running it again resets the four demo users: password, lockout and two-factor, so each one
 // signs in fresh and scans a new QR code. Stop the app (npm run dev) before running it.
 import { resolve } from 'node:path';
-import { hashPassword } from './auth';
-import { openDb } from './db';
-import { addUser } from './users';
+import { hashPassword } from './auth.js';
+import { openDb } from './db.js';
+import { addUser } from './users.js';
 
 const PASSWORD = 'Demo-Password-2026';
 const USERS = [

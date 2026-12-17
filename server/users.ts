@@ -1,5 +1,5 @@
-import { hashPassword } from './auth';
-import type { Db } from './db';
+import { hashPassword } from './auth.js';
+import type { Db } from './db.js';
 
 /** Creates the tenant if needed and adds a user to it. */
 export async function addUser(db: Db, u: { tenant: string; email: string; name: string; role: string; password: string }) {

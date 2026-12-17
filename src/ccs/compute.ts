@@ -1,6 +1,6 @@
 // Server-side shaping and scoring of the CCS audit, findings and CCS document lists.
 // A function throws when an item is invalid; the API then refuses it.
-import { ELEMENT_CODES, SEVERITIES } from './elements';
+import { ELEMENT_CODES, SEVERITIES } from './elements.js';
 
 type Rec = Record<string, any>;
 const s = (v: unknown, max = 4000) => (typeof v === 'string' ? v.trim().slice(0, max) : v === undefined || v === null ? '' : String(v).slice(0, max));

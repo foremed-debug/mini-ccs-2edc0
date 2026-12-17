@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import type { Db, Query, Row } from './db';
-import { matchStep } from './totp';
+import type { Db, Query, Row } from './db.js';
+import { matchStep } from './totp.js';
 
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 15;

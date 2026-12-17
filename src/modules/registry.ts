@@ -1,4 +1,4 @@
-import type { Metric } from './limits';
+import type { Metric } from './limits.js';
 
 export interface Field {
   key: string;

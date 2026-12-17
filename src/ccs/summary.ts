@@ -1,5 +1,5 @@
-import { completion, type ReqStatus } from '../modules/limits';
-import { CHECKLISTS } from '../modules/assessments';
+import { completion, type ReqStatus } from '../modules/limits.js';
+import { CHECKLISTS } from '../modules/assessments.js';
 
 export interface UnitStatus { pct: number; total: number; assessed: number; compliant: number; partial: number; gaps: number; notAssessed: number; na: number }
 
