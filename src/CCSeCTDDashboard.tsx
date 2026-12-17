@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Building2, Users, Activity, Droplets, Wind, Shield, AlertTriangle, TrendingUp, Search, Filter, Download, Settings, ChevronRight, Home, Eye, CheckCircle2, Beaker, AlertCircle, CheckCircle, Thermometer, Bell, X, Upload, Plus, Printer, FileSpreadsheet, Save, RefreshCw, ChevronDown, FileText, Award, Target, TrendingDown, BookOpen, Zap, BarChart3, ExternalLink, FileCheck, Globe , GitBranch, PlayCircle, Clock, Gauge, Calendar, Package, Wrench, ClipboardCheck, Edit, Trash2, ShoppingCart } from 'lucide-react';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, AreaChart, Area, LineChart, Line, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from 'recharts';
+import ControlModule from './modules/ControlModule';
+import { MODULES_BY_TITLE } from './modules/registry';
 
 // ==================== UTILITY FUNCTIONS ====================
 const COLORS = {
@@ -7903,7 +7905,6 @@ const QualificationValidationDashboard: React.FC<{ onBack?: () => void }> = ({ o
   );
 };
 
-export default QualificationValidationDashboard;
 
 const ValidationOfControlsDashboard = ({ onNavigate }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -8072,9 +8073,14 @@ const ValidationOfControlsDashboard = ({ onNavigate }) => {
             <div 
               key={idx} 
               className={`bg-white bg-opacity-20 backdrop-blur-sm rounded-lg p-4 ${
-                idx === 1 ? 'cursor-pointer hover:bg-opacity-30 transition-all transform hover:scale-105' : ''
+                idx < 3 ? 'cursor-pointer hover:bg-opacity-30 transition-all transform hover:scale-105' : ''
               }`}
-              onClick={idx === 1 ? () => setShowQualificationDashboard(true) : undefined}
+              onClick={
+                idx === 0 ? () => onNavigate('Personnel Qualification & Requalification')
+                : idx === 1 ? () => setShowQualificationDashboard(true)
+                : idx === 2 ? () => onNavigate('Analytical Method Qualification & Lifecycle')
+                : undefined
+              }
             >
               <div className="mb-2">
                 {idx === 0 && <Users className="w-5 h-5 mb-2" />}
@@ -8359,8 +8365,8 @@ const CCSeCTDDashboard = () => {
         icon: Users, 
         onClick: () => navigateToEnvironmentalMonitoringTab('personnel')
       },
-      { name: 'In-process Monitoring', percentage: 88, icon: Activity, onClick: null },
-      { name: 'Material Monitoring', percentage: 80, icon: Droplets, onClick: null },
+      { name: 'In-process Monitoring', percentage: 88, icon: Activity, onClick: () => navigateToDashboard('In-process Monitoring') },
+      { name: 'Material Monitoring', percentage: 80, icon: Droplets, onClick: () => navigateToDashboard('Material Monitoring') },
       { 
         name: 'Environmental Monitoring', 
         percentage: 94, 
@@ -8368,7 +8374,7 @@ const CCSeCTDDashboard = () => {
         onClick: () => navigateToDashboard('Environmental Monitoring')
       },
       { name: 'Utility Monitoring', percentage: 68, icon: Wind, onClick: null, hasSubItems: true },
-      { name: 'Pest Controls', percentage: 78, icon: Shield, onClick: null }
+      { name: 'Pest Controls', percentage: 78, icon: Shield, onClick: () => navigateToDashboard('Pest Controls') }
     ];
 
     const utilitySubItems = [
@@ -8376,22 +8382,24 @@ const CCSeCTDDashboard = () => {
         name: 'HVAC Telemetry', 
         icon: Wind, 
         onClick: () => navigateToDashboard('HVAC Telemetry')
-      }
+      },
+      { name: 'Water Systems (PW / WFI)', icon: Droplets, onClick: () => navigateToDashboard('Water Systems (PW / WFI)') },
+      { name: 'Pure Steam & Process Gases', icon: Thermometer, onClick: () => navigateToDashboard('Pure Steam & Process Gases') }
     ];
 
     const validationItems = [
-      { name: 'Personnel Qual. & Requalification', percentage: 89 },
-      { name: 'Process Qual. & Lifecycle', percentage: 85 },
-      { name: 'Analytical Method Qual. & Lifecycle', percentage: 91 },
+      { name: 'Personnel Qual. & Requalification', percentage: 89, target: 'Personnel Qualification & Requalification' },
+      { name: 'Process Qual. & Lifecycle', percentage: 85, target: 'Process Qualification & Lifecycle' },
+      { name: 'Analytical Method Qual. & Lifecycle', percentage: 91, target: 'Analytical Method Qualification & Lifecycle' },
       { name: 'Facility / Utility / Equip. Qual. & Requalification', percentage: 87 }
     ];
 
     const contaminationItems = [
-      { name: 'Personnel Training, Hygiene, & Gowning', percentage: 93 },
-      { name: 'Process Design', percentage: 86 },
-      { name: 'Vendor, Material, Consumable, Containers', percentage: 84 },
-      { name: 'Equipment Design, Cleaning, Sanitization', percentage: 88 },
-      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: 90 }
+      { name: 'Personnel Training, Hygiene, & Gowning', percentage: 93, target: 'Personnel Training, Hygiene & Gowning' },
+      { name: 'Process Design', percentage: 86, target: 'Process Design' },
+      { name: 'Vendor, Material, Consumable, Containers', percentage: 84, target: 'Vendor, Material, Consumable, Containers' },
+      { name: 'Equipment Design, Cleaning, Sanitization', percentage: 88, target: 'Equipment Design, Cleaning, Sanitization' },
+      { name: 'Facility & Utility Design, Cleaning, Sanitization', percentage: 90, target: 'Facility & Utility Design, Cleaning, Sanitization' }
     ];
 
     const foundationItems = [
@@ -8407,7 +8415,10 @@ const CCSeCTDDashboard = () => {
           <p className="text-sm text-gray-600 mt-2">Contamination Control Strategy - enhanced Common Technical Document</p>
         </div>
 
-        <div className="bg-gradient-to-r from-blue-500 to-blue-600 rounded-xl p-6 text-white shadow-lg">
+        <div
+          className="bg-gradient-to-r from-blue-500 to-blue-600 rounded-xl p-6 text-white shadow-lg cursor-pointer hover:shadow-2xl transition-all"
+          onClick={() => navigateToDashboard('Governance')}
+        >
           <div className="flex items-center justify-between mb-3">
             <div>
               <h2 className="text-xl font-bold">Governance</h2>
@@ -8492,7 +8503,11 @@ const CCSeCTDDashboard = () => {
           </div>
           <div className="grid grid-cols-4 gap-4">
             {validationItems.map((item, idx) => (
-              <div key={idx} className="bg-white bg-opacity-20 backdrop-blur-sm rounded-lg p-4">
+              <div
+                key={idx}
+                className={`bg-white bg-opacity-20 backdrop-blur-sm rounded-lg p-4 ${item.target ? 'hover:bg-opacity-30 transition-all' : ''}`}
+                onClick={item.target ? (e) => { e.stopPropagation(); navigateToDashboard(item.target); } : undefined}
+              >
                 <div className="mb-2">
                   {idx === 0 && <Users className="w-5 h-5 mb-2" />}
                   {idx === 1 && <Activity className="w-5 h-5 mb-2" />}
@@ -8521,7 +8536,11 @@ const CCSeCTDDashboard = () => {
           </div>
           <div className="grid grid-cols-5 gap-4">
             {contaminationItems.map((item, idx) => (
-              <div key={idx} className="bg-white bg-opacity-20 backdrop-blur-sm rounded-lg p-4">
+              <div
+                key={idx}
+                className="bg-white bg-opacity-20 backdrop-blur-sm rounded-lg p-4 cursor-pointer hover:bg-opacity-30 transition-all"
+                onClick={() => navigateToDashboard(item.target)}
+              >
                 <div className="mb-2">
                   {idx === 0 && <Users className="w-5 h-5 mb-2" />}
                   {idx === 1 && <Activity className="w-5 h-5 mb-2" />}
@@ -8780,8 +8799,11 @@ const CCSeCTDDashboard = () => {
         {activeView === 'subdashboard' && activeDashboard === 'Foundation Elements' && (
           <FoundationElementsDashboard />
         )}
+        {activeView === 'subdashboard' && MODULES_BY_TITLE[activeDashboard] && (
+          <ControlModule key={activeDashboard} module={MODULES_BY_TITLE[activeDashboard]} />
+        )}
         {activeView === 'subdashboard' && activeDashboard === 'Validation of Controls' && (
-          <ValidationOfControlsDashboard />
+          <ValidationOfControlsDashboard onNavigate={navigateToDashboard} />
         )}
       </div>
 
