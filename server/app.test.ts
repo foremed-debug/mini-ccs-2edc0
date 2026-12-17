@@ -190,4 +190,11 @@ describe('saved lists for the original pages', () => {
     const other = await login('x@other.test');
     expect((await other.call('GET', '/collections/capas')).json).toEqual([]);
   });
+
+  it('works out EM status on the server, whatever the browser sends', async () => {
+    const { call } = await login('qa@acme.test');
+    const r = await call('POST', '/collections/em-viable', { data: { grade: 'A', state: 'Operational', cfu: '4', status: 'OK' } });
+    expect(r.json[0].data).toMatchObject({ cfu: 4, status: 'ACTION' });
+    expect((await call('POST', '/collections/em-viable', { data: { grade: 'Q', cfu: 1 } })).status).toBe(400);
+  });
 });

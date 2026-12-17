@@ -4,24 +4,15 @@ import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Toolti
 import ControlModule from './modules/ControlModule';
 import { useCollection } from './api';
 import { AuditButton } from './AuditTrail';
+import EntryPanel from './entry/EntryPanel';
+import { buildFoundation, EM_LIMITS } from './entry/compute';
+import { EM_FORMS, FOUNDATION_FORMS } from './entry/forms';
 import { MODULES_BY_TITLE } from './modules/registry';
 
 // ==================== UTILITY FUNCTIONS ====================
 const COLORS = {
   primary: ['#3b82f6', '#2563eb', '#1d4ed8', '#1e40af', '#1e3a8a'],
   status: { green: '#10b981', amber: '#f59e0b', red: '#ef4444', blue: '#3b82f6', purple: '#a855f7' }
-};
-
-const generateTrendData = (days, endValue, variability) => {
-  const data = [];
-  let value = endValue;
-  for (let i = days; i >= 0; i--) {
-    value += (Math.random() - 0.5) * variability;
-    value = Math.max(0, Math.min(100, value));
-    const date = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-    data.push({ date: date.toISOString().split('T')[0], value: Math.round(value * 10) / 10 });
-  }
-  return data;
 };
 
 const calculateCompositeScore = (kpis) => {
@@ -949,12 +940,18 @@ const HVACDashboard = () => {
 // ==================== ENVIRONMENTAL MONITORING DASHBOARD ====================
 const EnvironmentalMonitoringDashboard = () => {
   const [activeTab, setActiveTab] = useState('overview');
-  const [data, setData] = useState({
-    nonViableParticles: [],
-    viableAir: [],
-    surfaceContact: [],
-    personnelMonitoring: []
-  });
+  const emLists = {
+    'em-nvp': useCollection<any>('em-nvp'),
+    'em-viable': useCollection<any>('em-viable'),
+    'em-surface': useCollection<any>('em-surface'),
+    'em-personnel': useCollection<any>('em-personnel'),
+  };
+  const data = {
+    nonViableParticles: emLists['em-nvp'][0],
+    viableAir: emLists['em-viable'][0],
+    surfaceContact: emLists['em-surface'][0],
+    personnelMonitoring: emLists['em-personnel'][0],
+  };
   const [filters, setFilters] = useState({
     grade: 'All',
     site: 'All',
@@ -962,121 +959,8 @@ const EnvironmentalMonitoringDashboard = () => {
     room: 'All'
   });
 
-  const gmplLimits = {
-    A: { atRest: { p05: 3520, p50: 20, viable: 1, surface: 3, personnel: 3 }, operational: { p05: 3520, p50: 20, viable: 1, surface: 3, personnel: 3 } },
-    B: { atRest: { p05: 3520, p50: 29, viable: 10, surface: 10, personnel: 5 }, operational: { p05: 352000, p50: 2900, viable: 10, surface: 10, personnel: 5 } },
-    C: { atRest: { p05: 352000, p50: 2900, viable: 100, surface: 50, personnel: 25 }, operational: { p05: 3520000, p50: 29000, viable: 100, surface: 50, personnel: 25 } },
-    D: { atRest: { p05: 3520000, p50: 29000, viable: 200, surface: 100, personnel: 50 }, operational: { p05: null, p50: null, viable: 200, surface: 100, personnel: 50 } }
-  };
+  const gmplLimits = EM_LIMITS;
 
-  useEffect(() => {
-    const sites = ['ARE-DXB-Plant', 'ARE-SHJ-WH', 'OMN-MCT-Plant'];
-    const rooms = ['Filling_L1', 'Background_B', 'Compounding_C', 'Weighing_D'];
-    const grades = ['A', 'B', 'C', 'D'];
-    const states = ['At-rest', 'Operational'];
-    
-    const nvpData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const state = states[i % 2];
-      const limits = gmplLimits[grade][state === 'At-rest' ? 'atRest' : 'operational'];
-      const count05 = Math.floor(Math.random() * 1000000);
-      const count50 = Math.floor(Math.random() * 10000);
-      
-      nvpData.push({
-        id: 'NVP-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        state: state,
-        count_0_5: count05,
-        count_5_0: count50,
-        alert_0_5: count05 > limits.p05 && count05 <= limits.p05 * 1.2,
-        action_0_5: count05 > limits.p05 * 1.2,
-        alert_5_0: count50 > limits.p50 && count50 <= limits.p50 * 1.2,
-        action_5_0: count50 > limits.p50 * 1.2,
-        status_0_5: count05 > limits.p05 * 1.2 ? 'ACTION' : count05 > limits.p05 ? 'ALERT' : 'OK',
-        status_5_0: count50 > limits.p50 * 1.2 ? 'ACTION' : count50 > limits.p50 ? 'ALERT' : 'OK'
-      });
-    }
-
-    const organisms = ['Staphylococcus sp.', 'Bacillus sp.', 'Micrococcus sp.', 'Yeast', 'Mold'];
-    const viableData = [];
-    
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const state = states[i % 2];
-      const limits = gmplLimits[grade][state === 'At-rest' ? 'atRest' : 'operational'];
-      const cfu = Math.floor(Math.random() * 150);
-      
-      viableData.push({
-        id: 'VA-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        state: state,
-        monitoringType: i % 2 === 0 ? 'Air Sampler' : 'Settle Plates',
-        cfu: cfu,
-        organism: organisms[i % 5],
-        sentinelFlag: organisms[i % 5] === 'Mold' && Math.random() > 0.8,
-        alert: cfu > limits.viable && cfu <= limits.viable * 1.5,
-        action: cfu > limits.viable * 1.5,
-        status: cfu > limits.viable * 1.5 ? 'ACTION' : cfu > limits.viable ? 'ALERT' : 'OK'
-      });
-    }
-
-    const surfaceData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const limits = gmplLimits[grade].atRest;
-      const cfu = Math.floor(Math.random() * 100);
-      
-      surfaceData.push({
-        id: 'SC-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        surfaceType: ['Floor', 'Door handle', 'Equipment panel'][i % 3],
-        cfu: cfu,
-        alert: cfu > limits.surface && cfu <= limits.surface * 1.5,
-        action: cfu > limits.surface * 1.5,
-        status: cfu > limits.surface * 1.5 ? 'ACTION' : cfu > limits.surface ? 'ALERT' : 'OK'
-      });
-    }
-
-    const personnelData = [];
-    for (let i = 0; i < 50; i++) {
-      const grade = grades[i % 4];
-      const limits = gmplLimits[grade].atRest;
-      const cfu = Math.floor(Math.random() * 25);
-      const mediaFail = cfu > 0 && Math.random() > 0.9;
-      
-      personnelData.push({
-        id: 'PM-' + String(i + 1).padStart(3, '0'),
-        date: new Date(2025, 8, (i % 30) + 1).toISOString(),
-        site: sites[i % 3],
-        room: rooms[i % 4],
-        grade: grade,
-        operatorId: 'OP-' + String((i % 20) + 1).padStart(3, '0'),
-        role: ['Operator', 'Supervisor', 'QA'][i % 3],
-        cfu: cfu,
-        mediaFillFail: mediaFail,
-        alert: cfu > limits.personnel && cfu <= limits.personnel * 1.5,
-        action: cfu > limits.personnel * 1.5 || mediaFail,
-        status: cfu > limits.personnel * 1.5 || mediaFail ? 'ACTION' : cfu > limits.personnel ? 'ALERT' : 'OK'
-      });
-    }
-
-    setData({
-      nonViableParticles: nvpData,
-      viableAir: viableData,
-      surfaceContact: surfaceData,
-      personnelMonitoring: personnelData
-    });
-  }, []);
 
   useEffect(() => {
     const handleSetTab = (event) => {
@@ -1413,7 +1297,7 @@ const EnvironmentalMonitoringDashboard = () => {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <div className="bg-amber-100 border-b border-amber-300 text-amber-900 text-sm px-6 py-2">Demo data: this page has no data entry yet, so nothing here is saved or audited.</div>
+      <EntryPanel types={EM_FORMS} lists={emLists} />
       <div className="bg-gradient-to-r from-blue-600 to-blue-800 text-white shadow-lg">
         <div className="max-w-7xl mx-auto px-6 py-6">
           <div className="flex items-center justify-between">
@@ -1554,7 +1438,7 @@ const TrainingEffectiveness = ({ data }) => {
   const teiKPI = data.kpis.find(k => k.id === 'tei');
   const qualifiedCount = data.trainingRecords.filter(r => r.status === 'Qualified').length;
   const retrainingCount = data.trainingRecords.filter(r => r.status !== 'Qualified').length;
-  const avgScore = Math.round(data.trainingRecords.reduce((sum, r) => sum + r.assessmentScore, 0) / data.trainingRecords.length);
+  const avgScore = data.trainingRecords.length ? Math.round(data.trainingRecords.reduce((sum, r) => sum + r.assessmentScore, 0) / data.trainingRecords.length) : 0;
 
   return (
     <div className="space-y-6">
@@ -1927,7 +1811,7 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
           </div>
           <div>
             <strong className="text-gray-700">Sampled By:</strong>
-            <div className="mt-1">OP-{Math.floor(Math.random() * 50) + 1}</div>
+            <div className="mt-1">{record.operatorId ?? '—'}</div>
           </div>
         </div>
         <div className="mt-6">
@@ -1959,16 +1843,18 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
     setShowDetailModal(true);
   };
 
-  const sites = ['ARE-SHJ-WH', 'ARE-DXB-Plant', 'OMN-MCT-Plant', 'SAU-RYD-Facility'];
-
-  const trainingTrendData = [
-    { month: 'Jan', actual: 92, target: 95 },
-    { month: 'Feb', actual: 89, target: 95 },
-    { month: 'Mar', actual: 94, target: 95 },
-    { month: 'Apr', actual: 91, target: 95 },
-    { month: 'May', actual: 95, target: 95 },
-    { month: 'Jun', actual: 96, target: 95 }
-  ];
+  // Figures below come from the saved EM personnel samples and training records.
+  const sites = [...new Set(personnelData.emPersonnelData.map(r => r.site))];
+  const roomCount = new Set(personnelData.emPersonnelData.map(r => `${r.site}/${r.room}`)).size;
+  const training = personnelData.trainingRecords;
+  const trainingCompliance = training.length ? (100 * training.filter(r => r.status === 'Qualified').length / training.length).toFixed(1) : '—';
+  const trainingTrendData = Object.entries(training.reduce((acc, r) => {
+    const m = String(r.completionDate).slice(0, 7);
+    (acc[m] ??= []).push(r.tei);
+    return acc;
+  }, {})).sort(([a], [b]) => a.localeCompare(b)).map(([month, teis]: [string, number[]]) => ({
+    month, actual: Math.round(teis.reduce((a, b) => a + b, 0) / teis.length), target: 85
+  }));
 
   const filteredEMData = personnelData.emPersonnelData.filter(record =>
     record.room.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -2063,11 +1949,11 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
               <div className="text-green-100 text-sm">Active Sites</div>
             </div>
             <div className="bg-gradient-to-br from-purple-500 to-purple-600 text-white rounded-lg shadow p-6">
-              <div className="text-3xl font-bold mb-1">16</div>
+              <div className="text-3xl font-bold mb-1">{roomCount}</div>
               <div className="text-purple-100 text-sm">Monitored Rooms</div>
             </div>
             <div className="bg-gradient-to-br from-amber-500 to-amber-600 text-white rounded-lg shadow p-6">
-              <div className="text-3xl font-bold mb-1">98.2%</div>
+              <div className="text-3xl font-bold mb-1">{trainingCompliance}{training.length ? '%' : ''}</div>
               <div className="text-amber-100 text-sm">Training Compliance</div>
             </div>
           </div>
@@ -2352,104 +2238,17 @@ const ReportsDashboard = ({ personnelData, qrmData, scientificData }) => {
 // ==================== FOUNDATION ELEMENTS DASHBOARD ====================
 const FoundationElementsDashboard = ({ onNavigate }) => {
   const [activeTab, setActiveTab] = useState('personnel');
-  const [personnelData, setPersonnelData] = useState(null);
-  const [qrmData, setQRMData] = useState(null);
-  const [scientificData, setScientificData] = useState(null);
+  const foundationLists = {
+    'training-records': useCollection<any>('training-records'),
+    'qrm-risks': useCollection<any>('qrm-risks'),
+    'foundation-measures': useCollection<any>('foundation-measures'),
+  };
+  const [emPersonnel] = useCollection<any>('em-personnel');
+  const { personnelData, qrmData, scientificData } = useMemo(() => buildFoundation(
+    foundationLists['training-records'][0], foundationLists['qrm-risks'][0], foundationLists['foundation-measures'][0], emPersonnel, calculateCompositeScore
+  ), [foundationLists['training-records'][0], foundationLists['qrm-risks'][0], foundationLists['foundation-measures'][0], emPersonnel]);
   const [filters, setFilters] = useState({ dateRange: 'last90days', site: 'All', department: 'All' });
 
-  useEffect(() => {
-    const kpis = [
-      { id: 'tei', name: 'Training Effectiveness Index', current: 88, target: 85, unit: '%', 
-        frequency: 'Monthly', owner: 'QA Training', trend: generateTrendData(90, 88, 3), status: 'GREEN' },
-      { id: 'gowningCompliance', name: 'Gowning Compliance Rate', current: 96, target: 98, unit: '%',
-        frequency: 'Weekly', owner: 'QA/Production', trend: generateTrendData(90, 96, 2), status: 'AMBER' },
-      { id: 'rft', name: 'Right-First-Time Rate', current: 95, target: 97, unit: '%',
-        frequency: 'Per batch', owner: 'Manufacturing', trend: generateTrendData(90, 95, 2), status: 'AMBER' },
-      { id: 'capaEffectiveness', name: 'CAPA Effectiveness', current: 92, target: 90, unit: '%',
-        frequency: 'Quarterly', owner: 'QA', trend: generateTrendData(90, 92, 3), status: 'GREEN' }
-    ];
-
-    const trainingRecords = Array.from({ length: 50 }, (_, i) => {
-      const modules = ['Aseptic Technique', 'Gowning Qualification', 'GMP Basics'];
-      const assessmentScore = Math.floor(70 + Math.random() * 30);
-      const behaviorScore = Math.floor(75 + Math.random() * 25);
-      const tei = Math.round((assessmentScore * 0.6 + behaviorScore * 0.4));
-      return {
-        id: `TR-${1000 + i}`,
-        operatorId: `OP-${100 + Math.floor(Math.random() * 50)}`,
-        module: modules[Math.floor(Math.random() * modules.length)],
-        completionDate: new Date(Date.now() - Math.random() * 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        assessmentScore, behaviorScore, tei,
-        status: tei >= 85 ? 'Qualified' : 'Retraining Required'
-      };
-    });
-
-    const emPersonnelData = Array.from({ length: 100 }, (_, i) => {
-      const grades = ['A', 'B', 'C'];
-      const grade = grades[Math.floor(Math.random() * grades.length)];
-      const cfu = Math.floor(Math.random() * 10);
-      const limits = { A: { alert: 1, action: 1 }, B: { alert: 5, action: 5 }, C: { alert: 25, action: 25 } };
-      const limit = limits[grade];
-      const status = cfu >= limit.action ? 'ACTION' : cfu >= limit.alert ? 'ALERT' : 'OK';
-      return {
-        id: `EM-P-${2000 + i}`,
-        date: new Date(Date.now() - Math.random() * 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        site: ['ARE-SHJ-WH', 'ARE-DXB-MFG'][Math.floor(Math.random() * 2)],
-        room: ['Aseptic_Core', 'Fill_Room'][Math.floor(Math.random() * 2)],
-        grade, operatorId: `OP-${100 + Math.floor(Math.random() * 50)}`, cfu, status
-      };
-    });
-
-    setPersonnelData({
-      kpis,
-      behavioralParams: [
-        { parameter: 'Speaking-Up Index', score: 85, target: 90 },
-        { parameter: '5S Housekeeping', score: 92, target: 95 },
-        { parameter: 'Psychological Safety', score: 82, target: 90 }
-      ],
-      trainingRecords,
-      emPersonnelData,
-      compositeScore: calculateCompositeScore(kpis)
-    });
-
-    const risks = Array.from({ length: 50 }, (_, i) => {
-      const processes = ['Aseptic Filling', 'Media Prep', 'Sterilization'];
-      const severity = Math.ceil(Math.random() * 5);
-      const occurrence = Math.ceil(Math.random() * 5);
-      const detectability = Math.ceil(Math.random() * 5);
-      const rpn = severity * occurrence * detectability;
-      return {
-        id: `RISK-${3000 + i}`,
-        process: processes[Math.floor(Math.random() * processes.length)],
-        severity, occurrence, detectability, rpn,
-        riskLevel: rpn >= 100 ? 'HIGH' : rpn >= 50 ? 'MEDIUM' : 'LOW',
-        owner: ['QA Manager', 'Production Lead'][Math.floor(Math.random() * 2)]
-      };
-    });
-
-    setQRMData({
-      risks,
-      metrics: {
-        riskRegisterCoverage: 100,
-        residualRiskDistribution: {
-          high: risks.filter(r => r.riskLevel === 'HIGH').length,
-          medium: risks.filter(r => r.riskLevel === 'MEDIUM').length,
-          low: risks.filter(r => r.riskLevel === 'LOW').length
-        },
-        topRiskDrift: Math.floor(-10 + Math.random() * 20)
-      },
-      compositeScore: 92
-    });
-
-    setScientificData({
-      domains: [
-        { name: 'Cleanroom & HVAC Science', score: 92, target: 90 },
-        { name: 'Microbiology', score: 95, target: 90 },
-        { name: 'Data Integrity', score: 96, target: 90 }
-      ],
-      compositeScore: 91
-    });
-  }, [filters]);
 
   const foundationScore = useMemo(() => {
     if (!personnelData || !qrmData || !scientificData) return 0;
@@ -2469,7 +2268,7 @@ const FoundationElementsDashboard = ({ onNavigate }) => {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-amber-100 border-b border-amber-300 text-amber-900 text-sm px-6 py-2">Demo data: this page has no data entry yet, so nothing here is saved or audited.</div>
+      <EntryPanel types={FOUNDATION_FORMS} lists={foundationLists} />
       <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white p-6 shadow-lg">
         <div className="max-w-7xl mx-auto">
           <div className="flex justify-between items-center">

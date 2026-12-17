@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { MODULES } from '../src/modules/registry';
+import { COMPUTE } from '../src/entry/compute';
 import { checkPassword, createSession, endSession, hashPassword, sessionUser, type User } from './auth';
 import { matchStep, newSecret, otpauthUri } from './totp';
 import { asUser, type Db, type Query } from './db';
@@ -11,7 +12,7 @@ const WRITE = ['editor', 'approver', 'admin'];
 const SIGN = ['approver', 'admin'];
 const ROLES = ['viewer', 'editor', 'approver', 'admin'];
 const MIN_PASSWORD = 12;
-export const COLLECTIONS = ['hvac-readings', 'equipment', 'change-controls', 'capas'];
+export const COLLECTIONS = ['hvac-readings', 'equipment', 'change-controls', 'capas', ...Object.keys(COMPUTE)];
 const RECORD_HASH = `encode(sha256(convert_to(concat_ws('|', r.id, r.data::text, r.version), 'UTF8')), 'hex')`;
 
 type Env = { Variables: { user: User } };
@@ -264,6 +265,11 @@ export function createApp(db: Db) {
   // Saved lists behind the original REV16 pages. Items are free-form objects; nothing is deleted, only retired.
   const collection = (c: Context) => (COLLECTIONS.includes(c.req.param('name')!) ? c.req.param('name')! : null);
   const item = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) && JSON.stringify(v).length <= 64_000 ? v : null);
+  /** Applies the list's own calculation (EM status, TEI, RPN…) so stored results never come from the browser. */
+  const derive = (name: string, v: object | null) => {
+    if (!v || !COMPUTE[name]) return v;
+    try { return COMPUTE[name](v); } catch { return null; }
+  };
   const ITEM_COLS = 'id, data, version, status';
 
   app.get('/collections/:name', async c => {
@@ -280,8 +286,8 @@ export function createApp(db: Db) {
     if (!name) return c.json({ error: 'Unknown list' }, 404);
     if (!WRITE.includes(u.role)) return c.json({ error: 'Your role cannot change data' }, 403);
     const b = await body(c);
-    const items = Array.isArray(b.items) ? b.items.map(item) : [item(b.data)];
-    if (!items.length || items.length > 500 || items.some(x => !x)) return c.json({ error: 'Send 1 to 500 items, each an object under 64 KB' }, 400);
+    const items = (Array.isArray(b.items) ? b.items.map(item) : [item(b.data)]).map(x => derive(name, x));
+    if (!items.length || items.length > 500 || items.some(x => !x)) return c.json({ error: 'Send 1 to 500 items, each an object under 64 KB with valid values' }, 400);
     const rows = await asUser(db, actor(u), str(b.reason, 500) || null, async q => {
       const out = [];
       for (const d of items) out.push(...await q(
@@ -301,9 +307,9 @@ export function createApp(db: Db) {
     const b = await body(c);
     const reason = str(b.reason, 500);
     const retire = b.retire === true;
-    const data = retire ? null : item(b.data);
+    const data = retire ? null : derive(name, item(b.data));
     if (!reason) return c.json({ error: 'A reason is required to change saved data' }, 400);
-    if (!retire && !data) return c.json({ error: 'Item must be an object under 64 KB' }, 400);
+    if (!retire && !data) return c.json({ error: 'Item must be an object under 64 KB with valid values' }, 400);
     return asUser(db, actor(u), reason, async q => {
       const [cur] = await q(`SELECT version, status FROM records WHERE id = $1 AND module_id = $2 FOR UPDATE`, [c.req.param('id'), name]);
       if (!cur || cur.status === 'retired') return c.json({ error: 'Item not found' }, 404);
